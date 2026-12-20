@@ -10,6 +10,17 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.0] - 2026-12-20
+
+### Added
+- A two-pane file manager, reached with `:fm` or File > File Manager. It opens
+  in its own `*Files*` buffer with two directory panels side by side. Move with
+  the arrows or `j`/`k`, `Tab` switches the active panel, `Enter` descends into
+  a directory or opens a file into a buffer, `Backspace` goes up, `Ctrl-R`
+  re-lists, `.` toggles hidden files, and `q` closes it. This is the first phase
+  (navigation and opening); file operations come next. Compiled out with
+  `-DVEDIT_NO_FM`. See `docs/design/file-manager.md`.
+
 ## [1.47.15] - 2026-12-19
 
 ### Fixed

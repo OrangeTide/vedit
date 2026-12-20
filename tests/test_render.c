@@ -5619,6 +5619,99 @@ t_tbl_mouse(Test *t)
 }
 #endif
 
+#ifdef VEDIT_FM
+/* Drop an empty file named under dir. */
+static void
+fm_touch(const char *dir, const char *name)
+{
+	char p[PATH_MAX];
+	FILE *fp;
+
+	snprintf(p, sizeof(p), "%s/%s", dir, name);
+	fp = fopen(p, "w");
+	if (fp)
+		fclose(fp);
+}
+
+/* The two-pane file manager: listing order, navigation, and the hidden
+ * toggle, driven through fm_open and fm_key without the main loop. */
+static void
+t_fm_navigate(Test *t)
+{
+	char dir[] = "/tmp/vedit_fmXXXXXX";
+	char sub[PATH_MAX];
+	struct tkbd_seq s;
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+	Fm *fm;
+
+	TAP_ASSERT(t, mkdtemp(dir) != NULL);
+	snprintf(sub, sizeof(sub), "%s/sub", dir);
+	TAP_ASSERT(t, mkdir(sub, 0700) == 0);
+	fm_touch(dir, "a.txt");
+	fm_touch(dir, "b.txt");
+	fm_touch(dir, ".dot");
+
+	memio_init(&m, "", 0, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+	TAP_ASSERT(t, fm_open(&v->e, dir) >= 0);
+	fm = v->e.fm;
+	TAP_ASSERT(t, fm != NULL);
+
+	/* "..", then the directory, then the two files (hidden one skipped) */
+	TAP_CHECKF(t, fm->panel[0].n == 4, "listed %d entries, want 4",
+	    fm->panel[0].n);
+	TAP_CHECK(t, strcmp(fm->panel[0].ent[0].name, "..") == 0);
+	TAP_CHECK(t, fm->panel[0].ent[1].isdir &&
+	    strcmp(fm->panel[0].ent[1].name, "sub") == 0);
+	TAP_CHECK(t, !fm->panel[0].ent[2].isdir);	/* dirs sort first */
+
+	memset(&s, 0, sizeof(s));
+	s.type = TKBD_KEY;
+
+	s.key = TKBD_KEY_DOWN;				/* onto "sub" */
+	fm_key(&v->e, &s);
+	TAP_CHECKF(t, fm->panel[0].cur == 1, "cur %d after Down",
+	    fm->panel[0].cur);
+
+	s.key = TKBD_KEY_ENTER;				/* descend */
+	fm_key(&v->e, &s);
+	TAP_CHECK(t, fm->panel[0].n == 1);		/* just ".." */
+	TAP_CHECK(t, strcmp(fm->panel[0].dir, sub) == 0);
+
+	s.key = TKBD_KEY_BACKSPACE;			/* back up */
+	fm_key(&v->e, &s);
+	TAP_CHECKF(t, fm->panel[0].n == 4, "back up listed %d, want 4",
+	    fm->panel[0].n);
+
+	s.key = 0;					/* '.' toggles hidden */
+	s.ch = '.';
+	fm_key(&v->e, &s);
+	TAP_CHECKF(t, fm->panel[0].n == 5, "with hidden listed %d, want 5",
+	    fm->panel[0].n);
+
+	s.ch = 0;
+	s.key = TKBD_KEY_TAB;				/* switch the active panel */
+	fm_key(&v->e, &s);
+	TAP_CHECK(t, fm->active == 1);
+
+	vedit_free(v);
+	memio_free(&m);
+	snprintf(sub, sizeof(sub), "%s/a.txt", dir);
+	unlink(sub);
+	snprintf(sub, sizeof(sub), "%s/b.txt", dir);
+	unlink(sub);
+	snprintf(sub, sizeof(sub), "%s/.dot", dir);
+	unlink(sub);
+	snprintf(sub, sizeof(sub), "%s/sub", dir);
+	rmdir(sub);
+	rmdir(dir);
+}
+#endif
+
 const Case tap_cases[] = {
 	{ "resize_grid", t_resize_grid },
 	{ "resize_signal", t_resize_signal },
@@ -5626,6 +5719,9 @@ const Case tap_cases[] = {
 	{ "resize_reflow", t_resize_reflow },
 	{ "cursor_end_home", t_cursor_end_home },
 	{ "cursor_home", t_cursor_home },
+#ifdef VEDIT_FM
+	{ "fm_navigate", t_fm_navigate },
+#endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },
 	{ "gutter_numbers", t_gutter_numbers },

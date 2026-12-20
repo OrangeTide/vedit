@@ -1259,6 +1259,12 @@ vf_mtime(const Vstat *st)
 #define VEDIT_ART 1
 #endif
 
+/* The two-pane file manager view is built by default; -DVEDIT_NO_FM drops it.
+ * Its code is guarded by VEDIT_FM. */
+#if !defined(VEDIT_NO_FM) && !defined(VEDIT_FM)
+#define VEDIT_FM 1
+#endif
+
 /* The VT emulator (the grid and the escape-sequence parser) serves both the
  * terminal buffers and the art view, so it is built when either is. */
 #if (defined(VEDIT_TERM) || defined(VEDIT_ART)) && !defined(VEDIT_VT)
@@ -7890,6 +7896,7 @@ typedef struct vi_keylog {
 enum buf_kind { BUF_TEXT = 0, BUF_TERM };
 typedef struct term Term;
 typedef struct art Art;		/* art view grid (.ans), defined with it */
+typedef struct fm Fm;		/* two-pane file manager, defined with it */
 
 /* A terminal session behind a BUF_TERM buffer. Defined here, ahead of the
  * terminal code, so the tool layer can read its exit state. The vt types are
@@ -8116,6 +8123,7 @@ typedef struct ebuf {
 	int		in_pane;	/* a text buffer shown in the pane */
 	int		top_last;	/* the buffer last shown above the pane */
 	Art		*art;		/* art view grid for a .ans file, or NULL */
+	Fm		*fm;		/* file manager state, or NULL */
 	Tbl		*tbl;		/* table view state for a CSV/TSV, or NULL */
 	Widths		*tabs;		/* the ruler of tab stops, or NULL */
 #ifdef VEDIT_MAIL
@@ -8535,6 +8543,8 @@ typedef struct editor {
 	Cell		*art_clip;	/* copied rectangle of cells */
 	int		art_clip_w, art_clip_h;
 
+	/* file manager view. fm mirrors the active buffer. */
+	Fm		*fm;		/* active buffer's file manager, or NULL */
 	/* table view. tbl mirrors the active buffer. */
 	Tbl		*tbl;		/* active buffer's table state, or NULL */
 	Widths		*tabs;		/* active buffer's tab stops, or NULL */
@@ -8619,6 +8629,16 @@ static void art_mark(Editor *e);
 static void art_move(Art *a, int dy, int dx);
 static void dlg_colors(Editor *e);		/* the colour palette dialog */
 #endif /* VEDIT_ART */
+
+#ifdef VEDIT_FM
+/* Two-pane file manager, defined in its own section further down. */
+static int fm_open(Editor *e, const char *dir);	/* new *Files* buffer; -1 on fail */
+static void fm_command(Editor *e, const char *arg);	/* :fm [dir] */
+static void fm_detach(Editor *e);		/* drop the active buffer's manager */
+static void fm_free(Fm *fm);
+static void fm_render(Editor *e, Screen *d);
+static Req fm_key(Editor *e, const struct tkbd_seq *seq);
+#endif /* VEDIT_FM */
 
 /* Set the one-line status message (printf-style). The single choke point for
  * e->status, so every message is bounded by its size the same way. */
@@ -11592,7 +11612,7 @@ thumb_index(size_t off, size_t max_off, int span)
  * the main loop carries out; a separator (MA_SEP) is a non-selectable rule. */
 typedef enum menu_act {
 	MA_NONE, MA_SEP,
-	MA_NEW, MA_OPEN, MA_SAVE, MA_SAVE_AS,
+	MA_NEW, MA_OPEN, MA_FILES, MA_SAVE, MA_SAVE_AS,
 	MA_BUF_ALT, MA_BUF_NEXT, MA_BUF_PREV, MA_BUF_LIST, MA_BUF_CLOSE, MA_EXIT,
 	MA_UNDO, MA_REDO, MA_CUT, MA_COPY, MA_PASTE, MA_OSC_COPY, MA_OSC_COPY_FILE,
 	MA_FIND, MA_FIND_NEXT, MA_REPLACE, MA_SYMBOL, MA_TAG_POP, MA_OPEN_HEADER,
@@ -11710,6 +11730,9 @@ typedef struct menu_def {
 static const Menuitem mi_file[] = {
 	{ "&New",	"",		"",	MA_NEW },
 	{ "&Open...",	"",		"",	MA_OPEN },
+#ifdef VEDIT_FM
+	{ "File &Manager","",		":fm",	MA_FILES },
+#endif
 	{ "&Save",	"Ctrl+S",	":w",	MA_SAVE },
 	{ "Save &As...","",		"",	MA_SAVE_AS },
 	{ "",		"",		"",	MA_SEP },
@@ -17370,6 +17393,13 @@ split_chrome(Editor *e, Screen *d, const Pal *p)
 static int
 view_render(Editor *e, Screen *d)
 {
+#ifdef VEDIT_FM
+	if (e->fm) {
+		e->prev_text_view = 0;	/* two panels, not the text view */
+		fm_render(e, d);
+		return 1;
+	}
+#endif
 #ifdef VEDIT_ART
 	if (e->art) {
 		e->prev_text_view = 0;	/* a cell grid, not the text view */
@@ -23207,7 +23237,7 @@ buffer_reset(Editor *e)
 	X(t) X(has_name) X(cy) X(cx) X(top) X(left) X(sel_active) X(ay) X(ax) \
 	X(syn) X(line_state) X(line_state_cap) X(hl_valid) X(hex_view) \
 	X(hex_top) X(expand_tabs) X(vi_marks_set) X(swap_on) X(swap_rev) X(swapj) \
-	X(load_mtime) X(kind) X(vterm) X(in_pane) X(top_last) X(art) X(tbl) X(tabs) \
+	X(load_mtime) X(kind) X(vterm) X(in_pane) X(top_last) X(art) X(fm) X(tbl) X(tabs) \
 	X(vcs_kind) \
 	BUF_MAIL_SCALARS(X)
 #define BUF_STATE_ARRAYS(X) \
@@ -23400,6 +23430,7 @@ buf_install_slot(Editor *e, Text *nt, int i)
 	e->vi_visual = 0;
 	vi_reset_pending(e);
 	e->tbl = NULL;
+	e->fm = NULL;
 }
 
 int
@@ -23514,6 +23545,9 @@ buf_close(Editor *e, int i)
 #ifdef VEDIT_ART
 		art_detach(e);
 #endif
+#ifdef VEDIT_FM
+		fm_detach(e);
+#endif
 		tbl_detach(e);
 		tabs_detach(e);
 		mail_detach(e);
@@ -23536,6 +23570,9 @@ buf_close(Editor *e, int i)
 #endif
 #ifdef VEDIT_ART
 		art_free(e->bufs[i].art);
+#endif
+#ifdef VEDIT_FM
+		fm_free(e->bufs[i].fm);
 #endif
 		tbl_free(e->bufs[i].tbl);
 		mail_ref_free(&e->bufs[i]);
@@ -34725,6 +34762,11 @@ run_menu_act(Editor *e, Menuact act)
 	case MA_OPEN:
 		ed_open(e);
 		break;
+#ifdef VEDIT_FM
+	case MA_FILES:
+		fm_command(e, NULL);
+		break;
+#endif
 	case MA_SAVE:
 		(void)save_editor(e);
 		break;
@@ -37446,6 +37488,10 @@ enum { VK_PASS, VK_DONE, VK_QUIT, VK_QUIT_ERR };
 static int
 edit_view_key(Editor *e, const struct tkbd_seq *seq)
 {
+#ifdef VEDIT_FM
+	if (e->fm)			/* the file manager owns every key */
+		return run_req(e, fm_key(e, seq)) ? VK_QUIT : VK_DONE;
+#endif
 #ifndef VEDIT_NO_HEX
 	/* The hex navigator shares the request handling, so Ctrl-S and Ctrl-Q
 	 * behave as usual. */
@@ -37808,6 +37854,9 @@ editor_teardown(Editor *e)
 #ifdef VEDIT_ART
 			art_free(e->bufs[i].art);
 #endif
+#ifdef VEDIT_FM
+			fm_free(e->bufs[i].fm);
+#endif
 			tbl_free(e->bufs[i].tbl);
 			tabs_free(e->bufs[i].tabs);
 			mail_ref_free(&e->bufs[i]);
@@ -37817,6 +37866,9 @@ editor_teardown(Editor *e)
 	} else {
 #ifdef VEDIT_ART
 		art_detach(e);
+#endif
+#ifdef VEDIT_FM
+		fm_detach(e);
 #endif
 		tbl_detach(e);
 		tabs_detach(e);
@@ -46081,6 +46133,505 @@ art_key(Editor *e, const struct tkbd_seq *seq)
 }
 
 #endif /* VEDIT_ART */
+
+#ifdef VEDIT_FM
+/****************************************************************
+ * Two-pane file manager (a Norton/Midnight Commander style view).
+ *
+ * A standalone view, like the art and table views: it lives in its own
+ * read-only *Files* buffer, owns both panels, paints the whole text area,
+ * and takes every key through fm_key. The two panels are internal to Fm, not
+ * the text split. Phase 1 is panels and navigation only; file operations and
+ * the open-as-view/edit split come in later phases.
+ ****************************************************************/
+
+typedef struct fm_entry {
+	char		*name;		/* the entry name, without a path */
+	long long	 size;		/* bytes, or -1 for a directory */
+	int		 isdir;
+} FmEntry;
+
+typedef struct fm_panel {
+	char		 dir[PATH_MAX];	/* canonical directory, from realpath */
+	FmEntry		*ent;
+	int		 n, cap;
+	int		 cur;		/* highlighted row */
+	int		 top;		/* first visible row */
+	int		 show_hidden;	/* dotfiles listed */
+} FmPanel;
+
+struct fm {
+	FmPanel	panel[2];
+	int	active;			/* 0 or 1: the focused panel */
+};
+
+/* Render a byte count into buf: "<DIR>" for a directory, else a short human
+ * figure. */
+static void
+fm_human_size(long long n, char *buf, size_t sz)
+{
+	if (n < 0)
+		snprintf(buf, sz, "<DIR>");
+	else if (n < 1024)
+		snprintf(buf, sz, "%lld", n);
+	else if (n < 1024LL * 1024)
+		snprintf(buf, sz, "%lldK", (n + 1023) / 1024);
+	else if (n < 1024LL * 1024 * 1024)
+		snprintf(buf, sz, "%lldM", (n + 1048575) / 1048576);
+	else
+		snprintf(buf, sz, "%lldG", (n + 1073741823) / 1073741824);
+}
+
+/* Print up to maxw display columns of s at (row, x). Clips wide glyphs that
+ * would overflow, like scr_text but bounded on the right. */
+static void
+fm_puts(Screen *d, int row, int x, int maxw, const char *s, Color fg,
+    Color bg, uint16_t at)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	size_t len = strlen(s), i = 0;
+	int cx = x, end = x + maxw;
+
+	while (i < len && cx < end) {
+		uint32_t cp;
+		int n = utf8_decode(&cp, p + i, len - i);
+		int w;
+
+		if (n <= 0)
+			n = 1;
+		if (cp < 0x20 || cp == 0x7f)
+			cp = ' ';
+		w = rune_width(cp);
+		if (w < 1)
+			w = 1;
+		if (cx + w > end)
+			break;
+		scr_cell(d, row, cx, cp, fg, bg, at);
+		cx += w;
+		i += (size_t)n;
+	}
+}
+
+static void
+fm_panel_clear(FmPanel *pan)
+{
+	int i;
+
+	for (i = 0; i < pan->n; i++)
+		free(pan->ent[i].name);
+	pan->n = 0;
+}
+
+static int
+fm_panel_add(FmPanel *pan, const char *name, int isdir, long long size)
+{
+	char *nm = strdup(name);
+
+	if (!nm)
+		return -1;
+	if (pan->n == pan->cap) {
+		int nc = pan->cap ? pan->cap * 2 : 32;
+		FmEntry *ne = realloc(pan->ent, (size_t)nc * sizeof(*ne));
+
+		if (!ne) {
+			free(nm);
+			return -1;
+		}
+		pan->ent = ne;
+		pan->cap = nc;
+	}
+	pan->ent[pan->n].name = nm;
+	pan->ent[pan->n].isdir = isdir;
+	pan->ent[pan->n].size = isdir ? -1 : size;
+	pan->n++;
+	return 0;
+}
+
+/* Directories first, then by name. */
+static int
+fm_cmp(const void *a, const void *b)
+{
+	const FmEntry *x = a, *y = b;
+
+	if (x->isdir != y->isdir)
+		return y->isdir - x->isdir;
+	return strcmp(x->name, y->name);
+}
+
+/* Read pan->dir into pan->ent: ".." first, then the sorted contents. A stat
+ * that fails (a dangling link, no permission) drops that entry. */
+static void
+fm_panel_list(FmPanel *pan)
+{
+	DIR *dp;
+	struct dirent *de;
+
+	fm_panel_clear(pan);
+	fm_panel_add(pan, "..", 1, -1);
+	dp = opendir(pan->dir);
+	if (dp) {
+		while ((de = readdir(dp)) != NULL) {
+			char path[PATH_MAX];
+			Vstat st;
+
+			if (strcmp(de->d_name, ".") == 0 ||
+			    strcmp(de->d_name, "..") == 0)
+				continue;
+			if (!pan->show_hidden && de->d_name[0] == '.')
+				continue;
+			if (snprintf(path, sizeof(path), "%s/%s", pan->dir,
+			    de->d_name) >= (int)sizeof(path))
+				continue;
+			if (g_vfs->stat(path, &st) != 0)
+				continue;
+			fm_panel_add(pan, de->d_name, st.is_dir ? 1 : 0,
+			    (long long)st.size);
+		}
+		closedir(dp);
+	}
+	if (pan->n > 1)		/* keep ".." pinned at the top */
+		qsort(pan->ent + 1, (size_t)(pan->n - 1), sizeof(*pan->ent),
+		    fm_cmp);
+}
+
+/* Point the panel at path (canonicalized) and list it, resting on the top. */
+static void
+fm_panel_setdir(Editor *e, FmPanel *pan, const char *path)
+{
+	char real[PATH_MAX];
+
+	if (!realpath(path, real)) {
+		set_status(e, "cannot open %s: %s", path, strerror(errno));
+		return;
+	}
+	snprintf(pan->dir, sizeof(pan->dir), "%s", real);
+	fm_panel_list(pan);
+	pan->cur = 0;
+	pan->top = 0;
+}
+
+/* Keep pan->cur in range and scrolled into the visible window of `body` rows. */
+static void
+fm_panel_scroll(FmPanel *pan, int body)
+{
+	if (pan->cur < 0)
+		pan->cur = 0;
+	if (pan->cur >= pan->n)
+		pan->cur = pan->n - 1;
+	if (pan->cur < pan->top)
+		pan->top = pan->cur;
+	if (pan->cur >= pan->top + body)
+		pan->top = pan->cur - body + 1;
+	if (pan->top < 0)
+		pan->top = 0;
+}
+
+static void
+fm_paint_panel(Screen *d, const Pal *p, FmPanel *pan, int x,
+    int w, int r0, int body, int active)
+{
+	Color fg = p->content_fg, bg = p->content_bg;
+	uint16_t hat = ATTR_BOLD | (active ? ATTR_REVERSE : 0);
+	int sl = (int)strlen(pan->dir), k;
+
+	/* header: the directory, elided from the left to keep the tail */
+	scr_fill(d, r0, x, w, ' ', fg, bg, hat);
+	if (sl > w && w > 1) {
+		scr_cell(d, r0, x, '<', fg, bg, hat);
+		fm_puts(d, r0, x + 1, w - 1, pan->dir + sl - (w - 1), fg, bg,
+		    hat);
+	} else {
+		fm_puts(d, r0, x, w, pan->dir, fg, bg, hat);
+	}
+
+	fm_panel_scroll(pan, body);
+	for (k = 0; k < body; k++) {
+		int idx = pan->top + k, row = r0 + 1 + k;
+		uint16_t at = 0;
+		int szw, namew;
+
+		if (idx < pan->n) {
+			FmEntry *en = &pan->ent[idx];
+			char sb[16];
+
+			if (en->isdir)
+				at |= ATTR_BOLD;
+			if (idx == pan->cur)
+				at |= active ? ATTR_REVERSE : ATTR_UNDERLINE;
+			scr_fill(d, row, x, w, ' ', fg, bg, at);
+			szw = w >= 18 ? 7 : 0;
+			namew = w - szw - 1;
+			if (namew < 1)
+				namew = 1;
+			fm_puts(d, row, x + 1, namew, en->name, fg, bg, at);
+			if (en->isdir && namew > (int)strlen(en->name) + 1)
+				fm_puts(d, row, x + 1 + (int)strlen(en->name),
+				    1, "/", fg, bg, at);
+			if (szw) {
+				int l;
+
+				fm_human_size(en->size, sb, sizeof(sb));
+				l = (int)strlen(sb);
+				fm_puts(d, row, x + w - l, l, sb, fg, bg, at);
+			}
+		} else {
+			scr_fill(d, row, x, w, ' ', fg, bg, 0);
+		}
+	}
+}
+
+static void
+fm_render(Editor *e, Screen *d)
+{
+	const Pal *p = ed_chrome(e);
+	Fm *fm = e->fm;
+	int r0 = view_row0(e), rows = text_height(e);
+	int c0 = CHROME_LEFT, cols = text_width(e);
+	int body = rows - 2, hintrow = r0 + rows - 1;
+	const char *hint = " Enter open  Tab other  Bksp up  ^R refresh"
+	    "  . hidden  q quit";
+
+	if (body < 1)
+		body = 1;
+	scr_clear(d);
+	if (cols >= 24) {		/* two panels side by side */
+		int lw = (cols - 1) / 2, divx = c0 + lw;
+		int rx = divx + 1, rw = cols - lw - 1, rr;
+
+		for (rr = r0; rr < hintrow; rr++)
+			scr_cell(d, rr, divx, GL_V, p->frame_fg, p->frame_bg, 0);
+		fm_paint_panel(d, p, &fm->panel[0], c0, lw, r0, body,
+		    fm->active == 0);
+		fm_paint_panel(d, p, &fm->panel[1], rx, rw, r0, body,
+		    fm->active == 1);
+	} else {			/* too narrow: the active panel only */
+		fm_paint_panel(d, p, &fm->panel[fm->active], c0, cols, r0,
+		    body, 1);
+	}
+	scr_fill(d, hintrow, c0, cols, ' ', p->bar_fg, p->bar_bg, 0);
+	fm_puts(d, hintrow, c0, cols, hint, p->bar_fg, p->bar_bg, 0);
+	ui_menubar(e, p, -1);
+	ui_frame(e, p);
+	ui_statusbar(e, p, 0);
+	scr_cursor_vis(d, 0);
+}
+
+/* ---- keys ---- */
+
+static void
+fm_detach(Editor *e)
+{
+	fm_free(e->fm);
+	e->fm = NULL;
+}
+
+/* Close the manager: back to the buffer it was opened from, or, when it is
+ * the only buffer, turn its slot back into an empty text buffer. */
+static void
+fm_close(Editor *e)
+{
+	if (e->nbuf > 1) {
+		buf_close(e, e->cur);		/* calls fm_detach */
+	} else {
+		fm_detach(e);
+		e->t->readonly = 0;
+		e->label[0] = '\0';
+		set_status(e, "file manager closed");
+	}
+}
+
+/* Enter on the highlighted entry: descend into a directory (".." goes up), or
+ * open a file into a buffer, leaving the manager open behind it. */
+static Req
+fm_enter(Editor *e)
+{
+	Fm *fm = e->fm;
+	FmPanel *pan = &fm->panel[fm->active];
+	FmEntry *en;
+	char path[PATH_MAX];
+
+	if (pan->cur < 0 || pan->cur >= pan->n)
+		return REQ_CONTINUE;
+	en = &pan->ent[pan->cur];
+	if (snprintf(path, sizeof(path), "%s/%s", pan->dir, en->name) >=
+	    (int)sizeof(path)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	if (en->isdir) {
+		fm_panel_setdir(e, pan, path);
+		return REQ_CONTINUE;
+	}
+	buf_open(e, path);		/* switches away from *Files* */
+	return REQ_CONTINUE;
+}
+
+static Req
+fm_key(Editor *e, const struct tkbd_seq *seq)
+{
+	Fm *fm = e->fm;
+	FmPanel *pan = &fm->panel[fm->active];
+	int body = text_height(e) - 2;
+	uint16_t k = seq->key;
+	uint32_t ch = seq->ch;
+
+	if (seq->type != TKBD_KEY)
+		return REQ_CONTINUE;
+	if (body < 1)
+		body = 1;
+
+	if (seq->mod & TKBD_MOD_CTRL) {
+		switch (k) {
+		case TKBD_KEY_Q:
+			return REQ_QUIT;
+		case TKBD_KEY_R:
+			fm_panel_list(&fm->panel[0]);
+			fm_panel_list(&fm->panel[1]);
+			break;
+		default:
+			break;
+		}
+		return REQ_CONTINUE;
+	}
+
+	switch (k) {
+	case TKBD_KEY_UP:
+		pan->cur--;
+		break;
+	case TKBD_KEY_DOWN:
+		pan->cur++;
+		break;
+	case TKBD_KEY_PGUP:
+		pan->cur -= body;
+		break;
+	case TKBD_KEY_PGDN:
+		pan->cur += body;
+		break;
+	case TKBD_KEY_HOME:
+		pan->cur = 0;
+		break;
+	case TKBD_KEY_END:
+		pan->cur = pan->n - 1;
+		break;
+	case TKBD_KEY_TAB:
+		fm->active ^= 1;
+		return REQ_CONTINUE;
+	case TKBD_KEY_ENTER:
+		return fm_enter(e);
+	case TKBD_KEY_BACKSPACE:
+	case TKBD_KEY_BACKSPACE2: {
+		char up[PATH_MAX];
+
+		snprintf(up, sizeof(up), "%s/..", pan->dir);
+		fm_panel_setdir(e, pan, up);
+		return REQ_CONTINUE;
+	}
+	case TKBD_KEY_ESC:
+		fm_close(e);
+		return REQ_CONTINUE;
+	case TKBD_KEY_F1:
+		return REQ_HELP;
+	default:
+		if (ch == 'q') {
+			fm_close(e);
+			return REQ_CONTINUE;
+		} else if (ch == 'j') {
+			pan->cur++;
+		} else if (ch == 'k') {
+			pan->cur--;
+		} else if (ch == 'g') {
+			pan->cur = 0;
+		} else if (ch == 'G') {
+			pan->cur = pan->n - 1;
+		} else if (ch == '.') {
+			pan->show_hidden ^= 1;
+			fm_panel_list(pan);
+			pan->cur = 0;
+			pan->top = 0;
+		}
+		break;
+	}
+	fm_panel_scroll(pan, body);
+	return REQ_CONTINUE;
+}
+
+static void
+fm_free(Fm *fm)
+{
+	if (!fm)
+		return;
+	fm_panel_clear(&fm->panel[0]);
+	fm_panel_clear(&fm->panel[1]);
+	free(fm->panel[0].ent);
+	free(fm->panel[1].ent);
+	free(fm);
+}
+
+/* The parent directory of path (which names a file), or "." when it has none. */
+static void
+fm_file_dir(const char *path, char *out, size_t outsz)
+{
+	const char *slash = strrchr(path, '/');
+
+	if (!slash)
+		snprintf(out, outsz, ".");
+	else if (slash == path)
+		snprintf(out, outsz, "/");
+	else
+		snprintf(out, outsz, "%.*s", (int)(slash - path), path);
+}
+
+/* Open a new *Files* buffer with both panels on dir (or the current file's
+ * directory, or the working directory). Returns the buffer index, or -1. */
+static int
+fm_open(Editor *e, const char *dir)
+{
+	Fm *fm;
+	char start[PATH_MAX], real[PATH_MAX];
+	int i;
+
+	if (dir && dir[0]) {
+		snprintf(start, sizeof(start), "%s", dir);
+	} else if (e->has_name) {
+		fm_file_dir(e->path, start, sizeof(start));
+	} else {
+		snprintf(start, sizeof(start), ".");
+	}
+	if (!realpath(start, real)) {
+		set_status(e, "cannot open %s: %s", start, strerror(errno));
+		return -1;
+	}
+	i = buf_open(e, NULL);
+	if (i < 0)
+		return -1;
+	fm = calloc(1, sizeof(*fm));
+	if (!fm) {
+		set_status(e, "out of memory");
+		return -1;
+	}
+	snprintf(fm->panel[0].dir, sizeof(fm->panel[0].dir), "%s", real);
+	snprintf(fm->panel[1].dir, sizeof(fm->panel[1].dir), "%s", real);
+	fm_panel_list(&fm->panel[0]);
+	fm_panel_list(&fm->panel[1]);
+	fm->active = 0;
+	e->fm = fm;
+	e->t->readonly = 1;
+	snprintf(e->label, sizeof(e->label), "*Files*");
+	e->cy = e->cx = e->top = e->left = 0;
+	buf_save(e, &e->bufs[e->cur]);		/* keep the slot consistent */
+	set_status(e, "file manager: Tab switches panels, Enter opens, q quits");
+	return i;
+}
+
+/* :fm [dir] and the File > File Manager menu item. */
+static void
+fm_command(Editor *e, const char *arg)
+{
+	fm_open(e, arg);
+}
+
+#endif /* VEDIT_FM */
+
 #ifndef VEDIT_NO_TOOLS
 /* The standalone binary's default tool runner: it spawns "sh -c <cmd>" in the
  * file's directory. An embedding host installs its own vedit_tool_api instead
@@ -51697,6 +52248,7 @@ enum excmd {
 	EX_MARKS, EX_DELMARKS, EX_JUMPS, EX_TERM, EX_SPLIT, EX_VSPLIT, EX_STERM, EX_CLOSE, EX_ONLY, EX_SBUFFER, EX_REPOST, EX_FORMAT, EX_TABLE, EX_COLWIDTH, EX_CELL, EX_SORT, EX_TABSTOPS,
 	EX_ROWADD, EX_ROWDEL, EX_COLADD, EX_COLDEL,
 	EX_COLCOPY, EX_COLCUT, EX_COLPASTE,
+	EX_FILES,
 };
 
 static const struct excmd_name {
@@ -51758,6 +52310,9 @@ static const struct excmd_name {
 	{ "colpaste",	4, EX_COLPASTE },
 	{ "reload",	3, EX_RELOAD },
 	{ "config",	4, EX_CONFIG },
+#ifdef VEDIT_FM
+	{ "fm",		2, EX_FILES },	/* ":files" is vi's buffer list (EX_LS) */
+#endif
 #ifdef VEDIT_MAIL
 	{ "mail",	4, EX_MAIL },
 #endif
@@ -52147,6 +52702,11 @@ vi_ex_exec(Editor *e, char *buf)
 #ifdef VEDIT_DRAW
 	case EX_DRAW:
 		draw_toggle(e);
+		return REQ_CONTINUE;
+#endif
+#ifdef VEDIT_FM
+	case EX_FILES:
+		fm_command(e, *rest ? rest : NULL);
 		return REQ_CONTINUE;
 #endif
 	case EX_TABLE:
