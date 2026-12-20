@@ -10,6 +10,14 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.5] - 2026-12-20
+
+### Added
+- File manager: panel entries now carry a type color. Directories draw in a
+  dedicated face (bold, bright white by default) and executable files in their
+  own face (green by default). A theme recolors them with the `files.dir.fg`
+  and `files.exec.fg` keys in a `[theme]` section.
+
 ## [1.48.4] - 2026-12-20
 
 ### Changed

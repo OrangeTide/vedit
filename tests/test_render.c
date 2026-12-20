@@ -5913,6 +5913,80 @@ t_fm_delete(Test *t)
 	snprintf(p, sizeof(p), "rm -rf %s", dir);
 	(void)system(p);
 }
+
+/* Panel entries carry a type color: a directory in the dir face (and bold), an
+ * executable file in the exec face, drawn from the chrome palette so a theme
+ * can recolor them. */
+static void
+t_fm_colors(Test *t)
+{
+	char dir[] = "/tmp/vedit_fmclXXXXXX";
+	char p[PATH_MAX];
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+	const Pal *pal;
+	Scrbuf *sb;
+	FILE *fp;
+	int r, drow = -1, xrow = -1, col = CHROME_LEFT + 1;
+
+	TAP_ASSERT(t, mkdtemp(dir) != NULL);
+	snprintf(p, sizeof(p), "%s/adir", dir);		/* a directory */
+	TAP_ASSERT(t, mkdir(p, 0700) == 0);
+	snprintf(p, sizeof(p), "%s/brun.sh", dir);	/* an executable file */
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("#!/bin/sh\n", fp);
+	fclose(fp);
+	TAP_ASSERT(t, chmod(p, 0755) == 0);
+	snprintf(p, sizeof(p), "%s/cplain.txt", dir);	/* a plain file */
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("hi\n", fp);
+	fclose(fp);
+
+	memio_init(&m, "", 0, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+	TAP_ASSERT(t, fm_open(&v->e, dir) >= 0);
+	ed_render(&v->e, v->e.d);
+
+	pal = ed_chrome(&v->e);
+	sb = v->e.d->t;
+	/* find the rows whose first name cell begins "adir" and "brun.sh" */
+	for (r = 0; r < sb->rows; r++) {
+		Cell *row = &sb->cur[(size_t)r * sb->cols];
+
+		if (row[col].codepoint == 'a' && row[col + 1].codepoint == 'd')
+			drow = r;
+		if (row[col].codepoint == 'b' && row[col + 1].codepoint == 'r')
+			xrow = r;
+	}
+	TAP_ASSERT(t, drow >= 0 && xrow >= 0);
+
+	/* the executable's name is in the exec face, which differs from the
+	 * plain content color, so this proves the type coloring is live */
+	TAP_CHECK(t, pal->fm_exec_fg.type != pal->content_fg.type ||
+	    pal->fm_exec_fg.index != pal->content_fg.index);
+	{
+		Cell *xr = &sb->cur[(size_t)xrow * sb->cols];
+		Cell *dr = &sb->cur[(size_t)drow * sb->cols];
+
+		TAP_CHECKF(t, xr[col].fg.type == pal->fm_exec_fg.type &&
+		    xr[col].fg.index == pal->fm_exec_fg.index,
+		    "exec fg index %d, want %d", xr[col].fg.index,
+		    pal->fm_exec_fg.index);
+		TAP_CHECK(t, dr[col].fg.type == pal->fm_dir_fg.type &&
+		    dr[col].fg.index == pal->fm_dir_fg.index);
+		TAP_CHECK(t, dr[col].attrs & ATTR_BOLD);	/* dirs stay bold */
+	}
+
+	vedit_free(v);
+	memio_free(&m);
+	snprintf(p, sizeof(p), "rm -rf %s", dir);
+	(void)system(p);
+}
 #endif
 
 const Case tap_cases[] = {
@@ -5927,6 +6001,7 @@ const Case tap_cases[] = {
 	{ "fm_view_edit", t_fm_view_edit },
 	{ "fm_copy", t_fm_copy },
 	{ "fm_delete", t_fm_delete },
+	{ "fm_colors", t_fm_colors },
 #endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },

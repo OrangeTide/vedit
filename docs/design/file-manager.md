@@ -157,11 +157,14 @@ top, and a later option for other sort keys (see Open questions).
   summoned.
 
 - **Theming.** The panels draw through the chrome palette already used by the
-  frame and the picker, with new `[color]` names for the directory, executable,
-  symlink, and marked-entry faces so a theme can recolor them (the color-only
-  syntax override added in the theming work covers this pattern). The active
-  panel's border and its highlighted row use the title and selection faces the
-  picker already uses.
+  frame and the picker. Two entry faces live on that palette (`Pal`) and are
+  set from a `[theme]` section: `files.dir.fg` for directory entries (bold by
+  default, bright white) and `files.exec.fg` for executable files (green).
+  Executability is read from the permission bits during listing. The symlink
+  and marked-entry faces the first sketch named are not built: a symlink face
+  needs an `lstat` the VFS does not yet expose (its `stat` follows the link),
+  and a marked face needs the deferred multi-select. The active panel's
+  highlighted row uses the reverse-video selection bar.
 
 ## Layout and rendering
 

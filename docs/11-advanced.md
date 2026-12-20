@@ -131,6 +131,8 @@ selects:
     bar.fg       = 231        # menu bar and status bar
     bar.bg       = 54
     guide.fg     = 60         # the hard-tab guide glyphs
+    files.dir.fg = 231        # file manager: directory entries
+    files.exec.fg = 114       # file manager: executable files
     reverse-bars = off        # draw the bars in reverse video
     status.normal = 33        # powerline mode segment: NORMAL
     status.insert = 34        # INSERT

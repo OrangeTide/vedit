@@ -10955,6 +10955,8 @@ typedef struct chrome_pal {
 	Color	bar_fg, bar_bg;		/* menu bar + status bar */
 	Color	guide_fg;		/* tab arrows and joined-line marks; default
 					 * = the text color dimmed */
+	Color	fm_dir_fg;		/* file manager: a directory entry */
+	Color	fm_exec_fg;		/* file manager: an executable file */
 	int		reverse_bars;		/* draw the bars in reverse video */
 	/* the powerline status bar (ui.statusline): the mode segment takes one
 	 * of the st_* backgrounds with st_mode_fg text, the rest cycle a, b, c */
@@ -10972,6 +10974,7 @@ static Pal chrome_dos = {
 	.title_fg = CIDX(15),
 	.bar_fg = CIDX(0), .bar_bg = CIDX(7),
 	.guide_fg = CIDX(27),	/* a blue a shade off the area; 12 at 16 colors */
+	.fm_dir_fg = CIDX(15), .fm_exec_fg = CIDX(10),
 	.reverse_bars = 0,
 	.st_mode_fg = CIDX(0),
 	.st_normal = CIDX(33), .st_insert = CIDX(34), .st_visual = CIDX(127),
@@ -10989,6 +10992,7 @@ static const Pal chrome_black = {
 	.title_fg = CIDX(15),
 	.bar_fg = CIDX(0), .bar_bg = CIDX(7),
 	.guide_fg = CIDX(240),	/* dark gray; 8 at 16 colors */
+	.fm_dir_fg = CIDX(15), .fm_exec_fg = CIDX(10),
 	.reverse_bars = 0,
 	.st_mode_fg = CIDX(0),
 	.st_normal = CIDX(33), .st_insert = CIDX(34), .st_visual = CIDX(127),
@@ -11003,6 +11007,7 @@ static const Pal chrome_plain = {
 	.title_fg = CDEF,
 	.bar_fg = CDEF, .bar_bg = CDEF,
 	.guide_fg = CDEF,
+	.fm_dir_fg = CDEF, .fm_exec_fg = CDEF,
 	.reverse_bars = 1,
 	.st_mode_fg = CDEF,
 	.st_normal = CDEF, .st_insert = CDEF, .st_visual = CDEF,
@@ -11133,6 +11138,10 @@ themes_load_cfg(const Cfg *c)
 				cfg_color(val, &p->bar_bg);
 			else if (strcmp(field, "guide.fg") == 0)
 				cfg_color(val, &p->guide_fg);
+			else if (strcmp(field, "files.dir.fg") == 0)
+				cfg_color(val, &p->fm_dir_fg);
+			else if (strcmp(field, "files.exec.fg") == 0)
+				cfg_color(val, &p->fm_exec_fg);
 			else if (strcmp(field, "reverse-bars") == 0)
 				p->reverse_bars = str_bool(val, p->reverse_bars);
 			else if (strcmp(field, "status.mode.fg") == 0)
@@ -27548,8 +27557,7 @@ typedef struct filepick {
  * caller, since the two differ on both. */
 static int
 dir_list(const char *dir, int want_hidden,
-    void (*add)(void *ctx, const char *name, int isdir, long long size),
-    void *ctx)
+    void (*add)(void *ctx, const char *name, const Vstat *st), void *ctx)
 {
 	DIR *dp = opendir(dir);
 	struct dirent *de;
@@ -27570,7 +27578,7 @@ dir_list(const char *dir, int want_hidden,
 			continue;
 		if (g_vfs->stat(path, &st) != 0)
 			continue;
-		add(ctx, de->d_name, st.is_dir ? 1 : 0, (long long)st.size);
+		add(ctx, de->d_name, &st);
 	}
 	closedir(dp);
 	return 0;
@@ -27597,15 +27605,14 @@ filepick_cmp(const void *a, const void *b)
 }
 
 /* One dir_list entry: store the name with a trailing '/' on a directory. The
- * browser has no use for the size. */
+ * browser has no use for the rest of the stat. */
 static void
-filepick_add(void *ctx, const char *name, int isdir, long long size)
+filepick_add(void *ctx, const char *name, const Vstat *st)
 {
 	Filepick *fp = ctx;
-	int len;
+	int isdir = st->is_dir ? 1 : 0, len;
 	char *nm;
 
-	(void)size;
 	if (fp->n == fp->cap) {
 		int nc = fp->cap ? fp->cap * 2 : 32;
 		Fpent *ne = realloc(fp->ent, (size_t)nc * sizeof(*ne));
@@ -27633,10 +27640,12 @@ filepick_add(void *ctx, const char *name, int isdir, long long size)
 static void
 filepick_load(Filepick *fp)
 {
+	Vstat updir = { .is_dir = 1 };
+
 	filepick_clear(fp);
 	snprintf(fp->title, sizeof(fp->title), "%s  %s",
 	    fp->verb ? fp->verb : "Open", fp->dir);
-	filepick_add(fp, "..", 1, 0);
+	filepick_add(fp, "..", &updir);
 	dir_list(fp->dir, 1, filepick_add, fp);
 	qsort(fp->ent, (size_t)fp->n, sizeof(*fp->ent), filepick_cmp);
 }
@@ -46184,6 +46193,7 @@ typedef struct fm_entry {
 	char		*name;		/* the entry name, without a path */
 	long long	 size;		/* bytes, or -1 for a directory */
 	int		 isdir;
+	int		 exec;		/* a regular file with an execute bit */
 } FmEntry;
 
 typedef struct fm_panel {
@@ -46258,7 +46268,8 @@ fm_panel_clear(FmPanel *pan)
 }
 
 static int
-fm_panel_add(FmPanel *pan, const char *name, int isdir, long long size)
+fm_panel_add(FmPanel *pan, const char *name, int isdir, int exec,
+    long long size)
 {
 	char *nm = strdup(name);
 
@@ -46277,6 +46288,7 @@ fm_panel_add(FmPanel *pan, const char *name, int isdir, long long size)
 	}
 	pan->ent[pan->n].name = nm;
 	pan->ent[pan->n].isdir = isdir;
+	pan->ent[pan->n].exec = exec;
 	pan->ent[pan->n].size = isdir ? -1 : size;
 	pan->n++;
 	return 0;
@@ -46293,11 +46305,16 @@ fm_cmp(const void *a, const void *b)
 	return strcmp(x->name, y->name);
 }
 
-/* A dir_list entry for a panel: fm_panel_add bent to the callback shape. */
+/* A dir_list entry for a panel: fm_panel_add bent to the callback shape, with
+ * executability read off the permission bits of a regular file. */
 static void
-fm_panel_add_cb(void *ctx, const char *name, int isdir, long long size)
+fm_panel_add_cb(void *ctx, const char *name, const Vstat *st)
 {
-	(void)fm_panel_add((FmPanel *)ctx, name, isdir, size);
+	int isdir = st->is_dir ? 1 : 0;
+	int exec = !isdir && (st->perm & 0111) != 0;
+
+	(void)fm_panel_add((FmPanel *)ctx, name, isdir, exec,
+	    (long long)st->size);
 }
 
 /* Read pan->dir into pan->ent: ".." first (pinned), then the sorted contents,
@@ -46307,7 +46324,7 @@ static void
 fm_panel_list(FmPanel *pan)
 {
 	fm_panel_clear(pan);
-	fm_panel_add(pan, "..", 1, -1);
+	fm_panel_add(pan, "..", 1, 0, -1);
 	dir_list(pan->dir, pan->show_hidden, fm_panel_add_cb, pan);
 	if (pan->n > 1)		/* keep ".." pinned at the top */
 		qsort(pan->ent + 1, (size_t)(pan->n - 1), sizeof(*pan->ent),
@@ -46373,20 +46390,30 @@ fm_paint_panel(Screen *d, const Pal *p, FmPanel *pan, int x,
 		if (idx < pan->n) {
 			FmEntry *en = &pan->ent[idx];
 			char sb[16];
+			int reversed = (idx == pan->cur) && active;
+			Color efg = fg;		/* the entry's name color */
 
 			if (en->isdir)
 				at |= ATTR_BOLD;
 			if (idx == pan->cur)
 				at |= active ? ATTR_REVERSE : ATTR_UNDERLINE;
+			/* Type color on the name, but not under the reverse
+			 * cursor bar, which stays one uniform color. */
+			if (!reversed) {
+				if (en->isdir)
+					efg = p->fm_dir_fg;
+				else if (en->exec)
+					efg = p->fm_exec_fg;
+			}
 			scr_fill(d, row, x, w, ' ', fg, bg, at);
 			szw = w >= 18 ? 7 : 0;
 			namew = w - szw - 1;
 			if (namew < 1)
 				namew = 1;
-			fm_puts(d, row, x + 1, namew, en->name, fg, bg, at);
+			fm_puts(d, row, x + 1, namew, en->name, efg, bg, at);
 			if (en->isdir && namew > (int)strlen(en->name) + 1)
 				fm_puts(d, row, x + 1 + (int)strlen(en->name),
-				    1, "/", fg, bg, at);
+				    1, "/", efg, bg, at);
 			if (szw) {
 				int l;
 
