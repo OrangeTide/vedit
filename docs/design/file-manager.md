@@ -141,7 +141,9 @@ top, and a later option for other sort keys (see Open questions).
   - the ex command `:fm [dir]`, parsed beside `:terminal` (`:files` stays vi's
     buffer list);
   - a **File > File Manager** menu item (a new `MA_FILES` action);
-  - a function key in both personalities (not wired in Phase 1; see Phasing).
+  - F3 in both built-in personalities, a global intercept in `editor_loop`
+    gated on `!e->kb_map` so a custom keymap yields to its own binding; the
+    engine exposes it as the `file-manager` action a `[keys]` config can bind.
 
   The left panel starts in the current file's directory, the right in the same
   place (or `$HOME`); a later refinement remembers the last two directories.
@@ -283,10 +285,9 @@ is testable on its own:
    `Tab`, re-list, hidden toggle; entry and exit; the menu item and `:fm`
    command. A usable two-pane browser. Opening a file with `Enter` arrived here
    rather than waiting for F3/F4, since a browser that cannot open a file is of
-   little use; the view-vs-edit split of F3/F4 is still Phase 2. The global
-   entry function key is deferred to the keymap-engine pass. The panels use the
-   existing content, frame, and bar faces; dedicated `[color]` faces come with
-   the later styling pass. Covered by the `fm_navigate` render test.
+   little use; the view-vs-edit split of F3/F4 is still Phase 2. The panels use
+   the existing content, frame, and bar faces; dedicated `[color]` faces come
+   with the later styling pass. Covered by the `fm_navigate` render test.
 2. **Open refinements (built).** F3 (read-only view) and F4 (edit) distinct
    from `Enter` (which edits). Both leave `*Files*` open behind the new buffer.
    Read-only is forced only on a freshly opened buffer. Covered by the
@@ -307,8 +308,9 @@ Each step is one commit, version bumped per the project rule, and lands with
 tests before the next begins.
 
 Built after the first version: dedicated `[color]` faces for directory and
-executable entries, and multi-select (tag entries with Space or Insert for a
-bulk copy, move, or delete) with its marked face. Still deferred: a tree view,
+executable entries, multi-select (tag entries with Space or Insert for a bulk
+copy, move, or delete) with its marked face, and the F3 entry key with its
+`file-manager` keymap action. Still deferred: a tree view,
 filtering by glob, a size/time/extension sort menu, following a symlink to its
 target directory (and a symlink face, which needs an `lstat` VFS op), and
 remembering the two panels' directories across sessions.

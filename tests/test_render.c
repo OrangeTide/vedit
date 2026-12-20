@@ -6061,6 +6061,35 @@ t_fm_mark(Test *t)
 	snprintf(p, sizeof(p), "rm -rf %s", dir);
 	(void)system(p);
 }
+
+/* The "file-manager" keymap action is registered so a custom [keys] config can
+ * bind it. */
+static void
+t_fm_action_name(Test *t)
+{
+	TAP_CHECK(t, kb_action_id("file-manager") == ACT_FILE_MANAGER);
+}
+
+/* F3 opens the file manager from the built-in modeless personality, driven
+ * through the real loop. */
+static void
+t_fm_entry_key(Test *t)
+{
+	const char keys[] = "\x1bOR";		/* SS3 R = F3 */
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+
+	memio_init(&m, keys, sizeof(keys) - 1, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+	vedit_run(v);				/* F3, then end of input */
+	TAP_CHECK(t, v->e.fm != NULL);		/* the manager opened */
+	TAP_CHECK(t, strcmp(v->e.label, "*Files*") == 0);
+	vedit_free(v);
+	memio_free(&m);
+}
 #endif
 
 const Case tap_cases[] = {
@@ -6077,6 +6106,8 @@ const Case tap_cases[] = {
 	{ "fm_delete", t_fm_delete },
 	{ "fm_colors", t_fm_colors },
 	{ "fm_mark", t_fm_mark },
+	{ "fm_action_name", t_fm_action_name },
+	{ "fm_entry_key", t_fm_entry_key },
 #endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },

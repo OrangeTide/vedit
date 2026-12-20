@@ -10,6 +10,13 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.7] - 2026-12-20
+
+### Added
+- `F3` opens the file manager from both built-in personalities. It is also a
+  first-class keymap action, `file-manager`, so a custom `[keys]` config can
+  bind it to any key; the F3 default yields to a config's own binding.
+
 ## [1.48.6] - 2026-12-20
 
 ### Added

@@ -189,6 +189,8 @@ The actions are:
   and delete work on the rectangle, closing up or inserting columns.
 - Files and search: `find`, `find-next`, `replace`, `goto-line`, `symbol`,
   `file-insert`, `save`, `save-as`, `save-exit`, `quit`, `help`.
+- Views: `file-manager` opens the two-pane file manager (the built-in
+  personalities reach it with F3).
 
 A `help` line adds a row to the F1 key-bindings screen shown while the keymap is
 active, so the file documents its own keys:

@@ -28372,7 +28372,10 @@ enum kb_act {
 	ACT_BLOCK_BEGIN, ACT_BLOCK_END, ACT_BLOCK_GOTO_BEGIN, ACT_BLOCK_GOTO_END,
 	ACT_BLOCK_COPY, ACT_BLOCK_MOVE, ACT_BLOCK_DELETE, ACT_BLOCK_WRITE,
 	ACT_BLOCK_HIDE, ACT_BLOCK_COLUMN_TOGGLE,
-	ACT_CENTER_LINE, ACT_LEFT_MARGIN, ACT_RIGHT_MARGIN
+	ACT_CENTER_LINE, ACT_LEFT_MARGIN, ACT_RIGHT_MARGIN,
+#ifdef VEDIT_FM
+	ACT_FILE_MANAGER,
+#endif
 };
 
 /* Position helpers used by the word motions, defined with the vi code below. */
@@ -28429,6 +28432,9 @@ static const struct { const char *name; int act; } kb_actions[] = {
 	{ "block-column-toggle", ACT_BLOCK_COLUMN_TOGGLE },
 	{ "center-line", ACT_CENTER_LINE },
 	{ "left-margin", ACT_LEFT_MARGIN }, { "right-margin", ACT_RIGHT_MARGIN },
+#ifdef VEDIT_FM
+	{ "file-manager", ACT_FILE_MANAGER },
+#endif
 };
 
 #define KB_ACTION_COUNT ((int)(sizeof(kb_actions) / sizeof(kb_actions[0])))
@@ -29244,6 +29250,11 @@ kb_run_action(Editor *e, int act, int arg, const struct tkbd_seq *seq)
 			e->textwidth = 1;
 		set_status(e, "right margin at column %d", e->textwidth);
 		return REQ_CONTINUE;
+#ifdef VEDIT_FM
+	case ACT_FILE_MANAGER:
+		fm_command(e, NULL);
+		return REQ_CONTINUE;
+#endif
 	default:
 		return REQ_CONTINUE;
 	}
@@ -37786,6 +37797,22 @@ editor_loop(Editor *e)
 			ed_render(e, e->d);
 			continue;
 		}
+
+#ifdef VEDIT_FM
+		/* F3 opens the two-pane file manager, the built-in default in
+		 * both personalities. The views above get the key first, so F3
+		 * keeps its in-view meaning (the manager's own view, the table's
+		 * find-again). A custom keymap (e->kb_map) handles its own keys
+		 * below instead, binding the "file-manager" action where it
+		 * likes, so this default yields to a config. */
+		if (seq.type == TKBD_KEY && seq.key == TKBD_KEY_F3 &&
+		    !e->kb_map &&
+		    !(seq.mod & (TKBD_MOD_CTRL | TKBD_MOD_ALT | TKBD_MOD_SHIFT))) {
+			fm_command(e, NULL);
+			ed_render(e, e->d);
+			continue;
+		}
+#endif
 
 		/* Ctrl-W is the window prefix in a text buffer: s and v split
 		 * it, w moves the focus, c closes a pane, S opens a shell below. */
