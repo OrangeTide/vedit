@@ -10,6 +10,18 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.10] - 2026-12-20
+
+### Added
+- Syntax highlighting for Pascal (`.pas .pp .pascal .lpr .dpr`) and BASIC
+  (`.bas`), following the skjegg dialects. Kobold Pascal (`.kp`) uses the
+  Pascal grammar. Pascal colors the brace, parenthesis-star, and line
+  comment forms, single-quoted strings with the doubled-quote escape, and
+  `$` hex literals. BASIC colors upper-case keywords, double-quoted strings,
+  and both the `'` and `REM` comment forms; `REM` is a comment only on a word
+  boundary, so keywords such as `REF`, `REMOVE`, `REPEAT`, and `RETURN` still
+  highlight.
+
 ## [1.48.8] - 2026-12-20
 
 ### Fixed

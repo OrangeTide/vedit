@@ -128,6 +128,8 @@ files such as `config` and `COMMIT_EDITMSG`:
 | Markdown | `.md .markdown .mdown .mkd` |
 | JavaScript | `.js .mjs .cjs` |
 | HTML | `.html .htm .xhtml` |
+| Pascal | `.pas .pp .pascal .lpr .dpr`, and Kobold Pascal `.kp` |
+| BASIC | `.bas` |
 | INI | `.ini .cfg .conf .gitconfig .editorconfig .veditrc .desktop .service`, and a file named `config` |
 | git commit message | `COMMIT_EDITMSG`, `MERGE_MSG`, `SQUASH_MSG`, `TAG_EDITMSG`, `.gitmessage` |
 | diff | `.diff .patch .rej`, and the buffer that History opens (chapter 8) |
@@ -138,7 +140,11 @@ literals, comments, and preprocessor lines. The shell grammar also colors
 `$var` and `${var}` inside double quotes. The JavaScript grammar handles
 template literals that span lines. The HTML grammar colors tags,
 attributes, comments, and entities, and colors the body of a `<script>`
-tag as JavaScript. A fenced code block in Markdown whose info string names
+tag as JavaScript. The Pascal grammar colors the brace, parenthesis-star,
+and line comment forms, single-quoted strings, and `$` hex literals, and
+serves Kobold Pascal (`.kp`) as well. The BASIC grammar colors upper-case
+keywords, double-quoted strings, and both the `'` and `REM` comment forms.
+A fenced code block in Markdown whose info string names
 a language the editor knows is colored as that language. A git commit
 message has its subject marked past column 50 and body lines past 72
 (`gitcommit.subject` and `gitcommit.body` change the widths), and `#`

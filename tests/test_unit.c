@@ -614,6 +614,151 @@ t_syntax_gitcommit(Test *t)
 	TAP_CHECK(t, out[19] == fsm_class(gc->fsm, "subject"));
 }
 
+/* The Pascal grammar (shared by .pas, .pp and Kobold Pascal .kp): keywords and
+ * types, the three comment forms, a single-quoted string with a doubled quote,
+ * and a hex literal introduced by '$'. */
+static void
+t_syntax_pascal(Test *t)
+{
+	const Syntax *sy = syn_for_ext("pas");
+	uint16_t out[64];
+	uint32_t st;
+	int kw, type, com, str, num, txt;
+
+	TAP_ASSERT(t, sy != NULL && sy->fsm != NULL);
+	TAP_CHECK(t, syn_for_ext("pp") == sy);
+	TAP_CHECK(t, syn_for_ext("kp") == sy);	/* Kobold Pascal */
+	kw = fsm_class(sy->fsm, "keyword");
+	type = fsm_class(sy->fsm, "type");
+	com = fsm_class(sy->fsm, "comment");
+	str = fsm_class(sy->fsm, "string");
+	num = fsm_class(sy->fsm, "number");
+	txt = fsm_class(sy->fsm, "text");
+	TAP_ASSERT(t, kw > 0 && type > 0 && com > 0 && str > 0 && num > 0);
+
+	/* begin is a keyword, integer a type */
+	syn_line(sy, sy->start, "begin", 5, out);
+	TAP_CHECKF(t, out[0] == kw, "begin -> %d", out[0]);
+	syn_line(sy, sy->start, "integer", 7, out);
+	TAP_CHECKF(t, out[0] == type, "integer -> %d", out[0]);
+
+	/* a line comment // to end of line */
+	syn_line(sy, sy->start, "x // c", 6, out);
+	TAP_CHECKF(t, out[0] == txt && out[2] == com && out[5] == com,
+	    "line comment [%d %d %d]", out[0], out[2], out[5]);
+
+	/* a brace comment, with a compiler directive inside, stays comment */
+	syn_line(sy, sy->start, "{$R+} a", 7, out);
+	TAP_CHECKF(t, out[0] == com && out[4] == com && out[6] == txt,
+	    "brace comment [%d %d %d]", out[0], out[4], out[6]);
+
+	/* a (* *) comment carries across lines */
+	st = syn_line(sy, sy->start, "a (* open", 9, out);
+	TAP_CHECKF(t, out[0] == txt && out[3] == com && out[8] == com,
+	    "paren open [%d %d %d]", out[0], out[3], out[8]);
+	TAP_CHECKF(t, st != sy->start, "paren comment carries %u", st);
+	st = syn_line(sy, st, "still *) b", 10, out);
+	TAP_CHECKF(t, out[0] == com && out[6] == com && out[9] == txt,
+	    "paren close [%d %d %d]", out[0], out[6], out[9]);
+	TAP_CHECK(t, st == sy->start);
+
+	/* a string with a doubled quote stays string throughout */
+	syn_line(sy, sy->start, "'it''s'", 7, out);
+	TAP_CHECKF(t, out[0] == str && out[3] == str && out[4] == str &&
+	    out[6] == str, "string [%d %d %d %d]", out[0], out[3], out[4],
+	    out[6]);
+
+	/* a $ hex literal and a plain number are both number-colored */
+	syn_line(sy, sy->start, "$FF 10", 6, out);
+	TAP_CHECKF(t, out[0] == num && out[2] == num && out[4] == num,
+	    "hex/dec [%d %d %d]", out[0], out[2], out[4]);
+
+	/* a Kobold external declaration: the keyword still highlights */
+	syn_line(sy, sy->start, "procedure p; external;", 22, out);
+	TAP_CHECKF(t, out[0] == kw, "procedure -> %d", out[0]);
+	TAP_CHECKF(t, out[13] == kw, "external -> %d", out[13]);
+}
+
+/* The BASIC grammar (.bas): upper-case keywords and types, a double-quoted
+ * string with a doubled quote, both comment forms (' and REM), and the REM
+ * word boundary that keeps REF/REMOVE/REPEAT/RETURN highlighting as keywords. */
+static void
+t_syntax_basic(Test *t)
+{
+	const Syntax *sy = syn_for_ext("bas");
+	uint16_t out[64];
+	int kw, type, com, str, num, txt;
+
+	TAP_ASSERT(t, sy != NULL && sy->fsm != NULL);
+	kw = fsm_class(sy->fsm, "keyword");
+	type = fsm_class(sy->fsm, "type");
+	com = fsm_class(sy->fsm, "comment");
+	str = fsm_class(sy->fsm, "string");
+	num = fsm_class(sy->fsm, "number");
+	txt = fsm_class(sy->fsm, "text");
+	TAP_ASSERT(t, kw > 0 && type > 0 && com > 0 && str > 0 && num > 0);
+
+	/* PRINT is a keyword, a $-suffixed builtin keeps its $ in the token */
+	syn_line(sy, sy->start, "PRINT CHR$(65)", 14, out);
+	TAP_CHECKF(t, out[0] == kw, "PRINT -> %d", out[0]);
+	TAP_CHECKF(t, out[6] == kw && out[9] == kw, "CHR$ [%d %d]", out[6],
+	    out[9]);
+
+	/* INTEGER-like type words */
+	syn_line(sy, sy->start, "DIM n AS FLOAT", 14, out);
+	TAP_CHECKF(t, out[9] == type && out[13] == type, "FLOAT [%d %d]",
+	    out[9], out[13]);
+
+	/* a double-quoted string, doubled quote stays string */
+	syn_line(sy, sy->start, "\"a\"\"b\"", 6, out);
+	TAP_CHECKF(t, out[0] == str && out[3] == str && out[5] == str,
+	    "string [%d %d %d]", out[0], out[3], out[5]);
+
+	/* an apostrophe comment to end of line */
+	syn_line(sy, sy->start, "x ' c", 5, out);
+	TAP_CHECKF(t, out[0] == txt && out[2] == com && out[4] == com,
+	    "tick comment [%d %d %d]", out[0], out[2], out[4]);
+
+	/* REM to end of line is a comment, even with keyword-like words after */
+	syn_line(sy, sy->start, "REM FROM IMPORT", 15, out);
+	TAP_CHECKF(t, out[0] == com && out[2] == com && out[4] == com &&
+	    out[14] == com, "REM [%d %d %d %d]", out[0], out[2], out[4],
+	    out[14]);
+
+	/* lower-case rem is also a comment */
+	syn_line(sy, sy->start, "rem x", 5, out);
+	TAP_CHECKF(t, out[0] == com && out[4] == com, "rem [%d %d]", out[0],
+	    out[4]);
+
+	/* REM at end of line with nothing after it */
+	syn_line(sy, sy->start, "REM", 3, out);
+	TAP_CHECKF(t, out[0] == com && out[2] == com, "bare REM [%d %d]",
+	    out[0], out[2]);
+
+	/* keywords that merely begin with REM/REx still highlight, not comment */
+	syn_line(sy, sy->start, "REMOVE x", 8, out);
+	TAP_CHECKF(t, out[0] == kw && out[5] == kw, "REMOVE [%d %d]", out[0],
+	    out[5]);
+	syn_line(sy, sy->start, "RETURN", 6, out);
+	TAP_CHECKF(t, out[0] == kw && out[5] == kw, "RETURN [%d %d]", out[0],
+	    out[5]);
+	syn_line(sy, sy->start, "REPEAT", 6, out);
+	TAP_CHECKF(t, out[0] == kw, "REPEAT -> %d", out[0]);
+	syn_line(sy, sy->start, "REF", 3, out);
+	TAP_CHECKF(t, out[0] == kw, "REF -> %d", out[0]);
+
+	/* a bare identifier starting with r is plain text, not a keyword */
+	syn_line(sy, sy->start, "radius", 6, out);
+	TAP_CHECKF(t, out[0] == txt && out[5] == txt, "radius [%d %d]",
+	    out[0], out[5]);
+
+	/* hex and binary numeric literals */
+	syn_line(sy, sy->start, "0xFF 0b1010", 11, out);
+	TAP_CHECKF(t, out[0] == num && out[3] == num && out[5] == num &&
+	    out[10] == num, "hex/bin [%d %d %d %d]", out[0], out[3], out[5],
+	    out[10]);
+}
+
 /* mkdir_p creates nested directories, accepts existing ones, and refuses a
  * path through a regular file. */
 static void
@@ -7082,6 +7227,8 @@ const Case tap_cases[] = {
 	{ "syntax_html", t_syntax_html },
 	{ "syntax_ini", t_syntax_ini },
 	{ "syntax_gitcommit", t_syntax_gitcommit },
+	{ "syntax_pascal", t_syntax_pascal },
+	{ "syntax_basic", t_syntax_basic },
 	{ "mkdir_p", t_mkdir_p },
 	{ "cli_config_path", t_cli_config_path },
 	{ "tkbd_modother", t_tkbd_modother },
