@@ -10,6 +10,15 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.1] - 2026-12-20
+
+### Added
+- File manager: `F3` views the highlighted file read-only and `F4` opens it for
+  editing, each distinct from `Enter` (which still edits). Both leave the
+  `*Files*` buffer open behind the new one, so `F8` returns to the manager. The
+  read-only flag is forced only on a freshly opened buffer, never on a file
+  already open for editing.
+
 ## [1.48.0] - 2026-12-20
 
 ### Added

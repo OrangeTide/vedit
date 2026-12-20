@@ -5710,6 +5710,82 @@ t_fm_navigate(Test *t)
 	rmdir(sub);
 	rmdir(dir);
 }
+
+/* F3 views the highlighted file read-only; F4 (like Enter) opens it for
+ * editing. Both switch away from *Files* and leave it open behind them, so a
+ * buffer switch back lands on the manager again. */
+static void
+t_fm_view_edit(Test *t)
+{
+	char dir[] = "/tmp/vedit_fmveXXXXXX";
+	char path[PATH_MAX];
+	struct tkbd_seq s;
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+	FILE *fp;
+	int fmbuf, nb;
+
+	TAP_ASSERT(t, mkdtemp(dir) != NULL);
+	snprintf(path, sizeof(path), "%s/edit.txt", dir);
+	fp = fopen(path, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("edit me\n", fp);
+	fclose(fp);
+	snprintf(path, sizeof(path), "%s/note.txt", dir);
+	fp = fopen(path, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("read me\n", fp);
+	fclose(fp);
+
+	memio_init(&m, "", 0, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+	fmbuf = fm_open(&v->e, dir);
+	TAP_ASSERT(t, fmbuf >= 0);
+
+	/* entries: "..", edit.txt, note.txt (dirs none; alphabetical) */
+	memset(&s, 0, sizeof(s));
+	s.type = TKBD_KEY;
+	s.key = TKBD_KEY_DOWN;
+	fm_key(&v->e, &s);				/* -> edit.txt */
+	fm_key(&v->e, &s);				/* -> note.txt */
+	TAP_CHECKF(t, v->e.fm->panel[0].cur == 2, "cur %d, want 2",
+	    v->e.fm->panel[0].cur);
+
+	nb = v->e.nbuf;
+	s.key = TKBD_KEY_F3;				/* view note.txt read-only */
+	fm_key(&v->e, &s);
+	TAP_CHECKF(t, v->e.nbuf == nb + 1, "F3 made %d buffers, want +1",
+	    v->e.nbuf - nb);
+	TAP_CHECK(t, v->e.fm == NULL);			/* off *Files* now */
+	TAP_CHECK(t, v->e.has_name);
+	TAP_CHECK(t, v->e.t->readonly);
+
+	buf_switch(&v->e, fmbuf);			/* back to the manager */
+	TAP_CHECK(t, v->e.fm != NULL);
+	s.key = TKBD_KEY_UP;
+	fm_key(&v->e, &s);				/* -> edit.txt */
+	TAP_CHECKF(t, v->e.fm->panel[0].cur == 1, "cur %d, want 1",
+	    v->e.fm->panel[0].cur);
+
+	nb = v->e.nbuf;
+	s.key = TKBD_KEY_F4;				/* edit edit.txt */
+	fm_key(&v->e, &s);
+	TAP_CHECKF(t, v->e.nbuf == nb + 1, "F4 made %d buffers, want +1",
+	    v->e.nbuf - nb);
+	TAP_CHECK(t, v->e.fm == NULL);
+	TAP_CHECK(t, !v->e.t->readonly);		/* editable */
+
+	vedit_free(v);
+	memio_free(&m);
+	snprintf(path, sizeof(path), "%s/edit.txt", dir);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/note.txt", dir);
+	unlink(path);
+	rmdir(dir);
+}
 #endif
 
 const Case tap_cases[] = {
@@ -5721,6 +5797,7 @@ const Case tap_cases[] = {
 	{ "cursor_home", t_cursor_home },
 #ifdef VEDIT_FM
 	{ "fm_navigate", t_fm_navigate },
+	{ "fm_view_edit", t_fm_view_edit },
 #endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },

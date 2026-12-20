@@ -11612,7 +11612,11 @@ thumb_index(size_t off, size_t max_off, int span)
  * the main loop carries out; a separator (MA_SEP) is a non-selectable rule. */
 typedef enum menu_act {
 	MA_NONE, MA_SEP,
-	MA_NEW, MA_OPEN, MA_FILES, MA_SAVE, MA_SAVE_AS,
+	MA_NEW, MA_OPEN,
+#ifdef VEDIT_FM
+	MA_FILES,
+#endif
+	MA_SAVE, MA_SAVE_AS,
 	MA_BUF_ALT, MA_BUF_NEXT, MA_BUF_PREV, MA_BUF_LIST, MA_BUF_CLOSE, MA_EXIT,
 	MA_UNDO, MA_REDO, MA_CUT, MA_COPY, MA_PASTE, MA_OSC_COPY, MA_OSC_COPY_FILE,
 	MA_FIND, MA_FIND_NEXT, MA_REPLACE, MA_SYMBOL, MA_TAG_POP, MA_OPEN_HEADER,
@@ -46388,8 +46392,8 @@ fm_render(Editor *e, Screen *d)
 	int r0 = view_row0(e), rows = text_height(e);
 	int c0 = CHROME_LEFT, cols = text_width(e);
 	int body = rows - 2, hintrow = r0 + rows - 1;
-	const char *hint = " Enter open  Tab other  Bksp up  ^R refresh"
-	    "  . hidden  q quit";
+	const char *hint = " Enter/F4 edit  F3 view  Tab other  Bksp up"
+	    "  ^R refresh  . hidden  q quit";
 
 	if (body < 1)
 		body = 1;
@@ -46440,8 +46444,44 @@ fm_close(Editor *e)
 	}
 }
 
+/* Open the highlighted file into a buffer, read-only when ro is set, and leave
+ * the manager open behind it so F8 returns to it. A directory is ignored here;
+ * Enter descends into one instead. F3 (view) passes ro, F4 (edit) and Enter do
+ * not. Read-only is forced only on a freshly opened buffer, never on a file
+ * already open for editing. */
+static Req
+fm_open_file(Editor *e, int ro)
+{
+	Fm *fm = e->fm;
+	FmPanel *pan = &fm->panel[fm->active];
+	FmEntry *en;
+	char path[PATH_MAX];
+	int before;
+
+	if (pan->cur < 0 || pan->cur >= pan->n)
+		return REQ_CONTINUE;
+	en = &pan->ent[pan->cur];
+	if (en->isdir) {
+		set_status(e, "%s is a directory", en->name);
+		return REQ_CONTINUE;
+	}
+	if (snprintf(path, sizeof(path), "%s/%s", pan->dir, en->name) >=
+	    (int)sizeof(path)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	before = e->nbuf;
+	if (buf_open(e, path) < 0)		/* switches away from *Files* */
+		return REQ_CONTINUE;		/* buf_open set the status */
+	if (ro && e->nbuf > before) {
+		e->t->readonly = 1;
+		set_status(e, "%.100s [read-only]", path);
+	}
+	return REQ_CONTINUE;
+}
+
 /* Enter on the highlighted entry: descend into a directory (".." goes up), or
- * open a file into a buffer, leaving the manager open behind it. */
+ * open a file for editing, leaving the manager open behind it. */
 static Req
 fm_enter(Editor *e)
 {
@@ -46453,16 +46493,14 @@ fm_enter(Editor *e)
 	if (pan->cur < 0 || pan->cur >= pan->n)
 		return REQ_CONTINUE;
 	en = &pan->ent[pan->cur];
+	if (!en->isdir)
+		return fm_open_file(e, 0);
 	if (snprintf(path, sizeof(path), "%s/%s", pan->dir, en->name) >=
 	    (int)sizeof(path)) {
 		set_status(e, "path too long");
 		return REQ_CONTINUE;
 	}
-	if (en->isdir) {
-		fm_panel_setdir(e, pan, path);
-		return REQ_CONTINUE;
-	}
-	buf_open(e, path);		/* switches away from *Files* */
+	fm_panel_setdir(e, pan, path);
 	return REQ_CONTINUE;
 }
 
@@ -46518,6 +46556,10 @@ fm_key(Editor *e, const struct tkbd_seq *seq)
 		return REQ_CONTINUE;
 	case TKBD_KEY_ENTER:
 		return fm_enter(e);
+	case TKBD_KEY_F3:
+		return fm_open_file(e, 1);	/* view read-only */
+	case TKBD_KEY_F4:
+		return fm_open_file(e, 0);	/* edit */
 	case TKBD_KEY_BACKSPACE:
 	case TKBD_KEY_BACKSPACE2: {
 		char up[PATH_MAX];

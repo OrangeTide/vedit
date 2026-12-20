@@ -1,8 +1,8 @@
 # Two-pane file manager: design note
 
-Status: Phase 1 built (navigation and opening; `vedit.c`, the "Two-pane file
-manager" section, gated by `VEDIT_FM`). The remaining phases (file operations
-and the view/edit split of F3/F4) are not built. This note records the design
+Status: Phases 1 and 2 built (navigation, opening, and the F3/F4 view/edit
+split; `vedit.c`, the "Two-pane file manager" section, gated by `VEDIT_FM`).
+The remaining phases (file operations) are not built. This note records the design
 for a Norton/Midnight Commander style twin-panel file manager, added as a new
 view inside vedit. It is an engineering document, not user manual text. The
 decisions below were settled before writing any code: the manager is a
@@ -274,8 +274,10 @@ is testable on its own:
    entry function key is deferred to the keymap-engine pass. The panels use the
    existing content, frame, and bar faces; dedicated `[color]` faces come with
    the later styling pass. Covered by the `fm_navigate` render test.
-2. **Open refinements.** F3 (read-only view) and F4 (edit) distinct from
-   `Enter`.
+2. **Open refinements (built).** F3 (read-only view) and F4 (edit) distinct
+   from `Enter` (which edits). Both leave `*Files*` open behind the new buffer.
+   Read-only is forced only on a freshly opened buffer. Covered by the
+   `fm_view_edit` render test.
 3. **Non-destructive operations.** F7 mkdir, F5 copy (file then directory).
 4. **Destructive operations.** F6 move/rename, F8 delete, with their confirms.
 
