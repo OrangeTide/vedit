@@ -10,6 +10,15 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.2] - 2026-12-20
+
+### Added
+- File manager: `F5` copies the highlighted entry into the other panel's
+  directory, and `F7` makes a directory in the active panel. Copy asks before
+  it starts and again before it overwrites an existing name, copies a whole
+  directory tree recursively, and re-lists the destination panel afterward.
+  Both report their result on the status line.
+
 ## [1.48.1] - 2026-12-20
 
 ### Added

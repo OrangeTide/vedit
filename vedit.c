@@ -46392,8 +46392,8 @@ fm_render(Editor *e, Screen *d)
 	int r0 = view_row0(e), rows = text_height(e);
 	int c0 = CHROME_LEFT, cols = text_width(e);
 	int body = rows - 2, hintrow = r0 + rows - 1;
-	const char *hint = " Enter/F4 edit  F3 view  Tab other  Bksp up"
-	    "  ^R refresh  . hidden  q quit";
+	const char *hint = " F3 view  F4 edit  F5 copy  F7 mkdir  Tab other"
+	    "  Bksp up  . hidden  q quit";
 
 	if (body < 1)
 		body = 1;
@@ -46504,6 +46504,146 @@ fm_enter(Editor *e)
 	return REQ_CONTINUE;
 }
 
+/* Recursively copy src (a file or a whole directory tree) onto dst. Returns 0,
+ * or -1 with the status set to the first error. Bounded against a runaway
+ * depth, so a link that points back up its own tree cannot loop forever. */
+static int
+fm_copy_tree(Editor *e, const char *src, const char *dst, int depth)
+{
+	Vstat st;
+	DIR *dp;
+	struct dirent *de;
+
+	if (depth > 64) {
+		set_status(e, "copy too deep at %.80s", src);
+		return -1;
+	}
+	if (g_vfs->stat(src, &st) != 0) {
+		set_status(e, "cannot read %.80s: %s", src, strerror(errno));
+		return -1;
+	}
+	if (!st.is_dir) {
+		if (vf_copy(src, dst, st.perm) != 0) {
+			set_status(e, "cannot copy %.80s: %s", src,
+			    strerror(errno));
+			return -1;
+		}
+		return 0;
+	}
+	if (g_vfs->mkdir(dst, st.perm | 0700) != 0 && errno != EEXIST) {
+		set_status(e, "cannot make %.80s: %s", dst, strerror(errno));
+		return -1;
+	}
+	dp = opendir(src);
+	if (!dp) {
+		set_status(e, "cannot read %.80s: %s", src, strerror(errno));
+		return -1;
+	}
+	while ((de = readdir(dp)) != NULL) {
+		char s[PATH_MAX], d[PATH_MAX];
+
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		if (snprintf(s, sizeof(s), "%s/%s", src, de->d_name) >=
+		    (int)sizeof(s) ||
+		    snprintf(d, sizeof(d), "%s/%s", dst, de->d_name) >=
+		    (int)sizeof(d)) {
+			set_status(e, "path too long");
+			closedir(dp);
+			return -1;
+		}
+		if (fm_copy_tree(e, s, d, depth + 1) != 0) {
+			closedir(dp);
+			return -1;
+		}
+	}
+	closedir(dp);
+	return 0;
+}
+
+/* F5: copy the highlighted entry into the other panel's directory, the
+ * twin-panel convention. Confirms first, asks again before overwriting an
+ * existing name, then re-lists the destination panel. */
+static Req
+fm_copy(Editor *e)
+{
+	Fm *fm = e->fm;
+	FmPanel *src = &fm->panel[fm->active];
+	FmPanel *dstp = &fm->panel[fm->active ^ 1];
+	FmEntry *en;
+	char spath[PATH_MAX], dpath[PATH_MAX], msg[PATH_MAX + 300];
+	Vstat st;
+
+	if (src->cur < 0 || src->cur >= src->n)
+		return REQ_CONTINUE;
+	en = &src->ent[src->cur];
+	if (strcmp(en->name, "..") == 0) {
+		set_status(e, "cannot copy ..");
+		return REQ_CONTINUE;
+	}
+	if (strcmp(src->dir, dstp->dir) == 0) {
+		set_status(e, "both panels are the same directory");
+		return REQ_CONTINUE;
+	}
+	if (snprintf(spath, sizeof(spath), "%s/%s", src->dir, en->name) >=
+	    (int)sizeof(spath) ||
+	    snprintf(dpath, sizeof(dpath), "%s/%s", dstp->dir, en->name) >=
+	    (int)sizeof(dpath)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	snprintf(msg, sizeof(msg), "Copy %s to %s?", en->name, dstp->dir);
+	if (!dlg_confirm_yesno(e, msg))
+		return REQ_CONTINUE;
+	if (g_vfs->stat(dpath, &st) == 0) {
+		snprintf(msg, sizeof(msg), "%s exists in %s. Overwrite?",
+		    en->name, dstp->dir);
+		if (!dlg_confirm_yesno(e, msg))
+			return REQ_CONTINUE;
+	}
+	if (fm_copy_tree(e, spath, dpath, 0) == 0)
+		set_status(e, "copied %s", en->name);
+	fm_panel_list(dstp);
+	return REQ_CONTINUE;
+}
+
+/* F7: make a directory in the active panel, named by a prompt. */
+static Req
+fm_mkdir(Editor *e)
+{
+	FmPanel *pan = &e->fm->panel[e->fm->active];
+	char name[256] = "", path[PATH_MAX];
+	unsigned perm;
+
+	if (!g_vfs->mkdir) {
+		set_status(e, "this host does not support mkdir");
+		return REQ_CONTINUE;
+	}
+	if (!dlg_prompt_line(e, "New directory: ", name, sizeof(name)))
+		return REQ_CONTINUE;			/* cancelled */
+	if (!name[0])
+		return REQ_CONTINUE;
+	if (strchr(name, '/')) {
+		set_status(e, "a name may not contain '/'");
+		return REQ_CONTINUE;
+	}
+	if (snprintf(path, sizeof(path), "%s/%s", pan->dir, name) >=
+	    (int)sizeof(path)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	perm = g_vfs->default_perm ? g_vfs->default_perm() : 0644;
+	perm |= (perm & 0444) >> 2;		/* a directory needs +x to enter */
+	if (g_vfs->mkdir(path, perm) != 0) {
+		set_status(e, "cannot make %s: %s", name, strerror(errno));
+		return REQ_CONTINUE;
+	}
+	fm_panel_list(pan);
+	set_status(e, "created %s/", name);
+	return REQ_CONTINUE;
+}
+
 static Req
 fm_key(Editor *e, const struct tkbd_seq *seq)
 {
@@ -46560,6 +46700,10 @@ fm_key(Editor *e, const struct tkbd_seq *seq)
 		return fm_open_file(e, 1);	/* view read-only */
 	case TKBD_KEY_F4:
 		return fm_open_file(e, 0);	/* edit */
+	case TKBD_KEY_F5:
+		return fm_copy(e);
+	case TKBD_KEY_F7:
+		return fm_mkdir(e);
 	case TKBD_KEY_BACKSPACE:
 	case TKBD_KEY_BACKSPACE2: {
 		char up[PATH_MAX];

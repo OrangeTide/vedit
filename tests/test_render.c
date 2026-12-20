@@ -5786,6 +5786,78 @@ t_fm_view_edit(Test *t)
 	unlink(path);
 	rmdir(dir);
 }
+
+/* Read the whole of path into buf (NUL-terminated); returns bytes read. */
+static size_t
+fm_slurp(const char *path, char *buf, size_t bufsz)
+{
+	FILE *fp = fopen(path, "r");
+	size_t n = 0;
+
+	if (fp) {
+		n = fread(buf, 1, bufsz - 1, fp);
+		fclose(fp);
+	}
+	buf[n] = '\0';
+	return n;
+}
+
+/* fm_copy_tree, the engine behind F5: copy a single file, then a whole
+ * directory tree, and check the destinations on disk. */
+static void
+t_fm_copy(Test *t)
+{
+	char dir[] = "/tmp/vedit_fmcpXXXXXX";
+	char src[PATH_MAX], dst[PATH_MAX], p[PATH_MAX], buf[64];
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+	FILE *fp;
+
+	TAP_ASSERT(t, mkdtemp(dir) != NULL);
+	snprintf(src, sizeof(src), "%s/src", dir);
+	TAP_ASSERT(t, mkdir(src, 0700) == 0);
+	snprintf(p, sizeof(p), "%s/one.txt", src);
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("ONE", fp);
+	fclose(fp);
+	snprintf(p, sizeof(p), "%s/sub", src);
+	TAP_ASSERT(t, mkdir(p, 0700) == 0);
+	snprintf(p, sizeof(p), "%s/sub/two.txt", src);
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("TWO", fp);
+	fclose(fp);
+
+	memio_init(&m, "", 0, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+
+	/* copy a single file to a fresh name */
+	snprintf(p, sizeof(p), "%s/copy.txt", dir);
+	snprintf(src, sizeof(src), "%s/src/one.txt", dir);
+	TAP_CHECK(t, fm_copy_tree(&v->e, src, p, 0) == 0);
+	fm_slurp(p, buf, sizeof(buf));
+	TAP_CHECKF(t, strcmp(buf, "ONE") == 0, "file copy got '%s'", buf);
+
+	/* copy the whole tree */
+	snprintf(src, sizeof(src), "%s/src", dir);
+	snprintf(dst, sizeof(dst), "%s/dst", dir);
+	TAP_CHECK(t, fm_copy_tree(&v->e, src, dst, 0) == 0);
+	snprintf(p, sizeof(p), "%s/dst/one.txt", dir);
+	fm_slurp(p, buf, sizeof(buf));
+	TAP_CHECKF(t, strcmp(buf, "ONE") == 0, "tree top got '%s'", buf);
+	snprintf(p, sizeof(p), "%s/dst/sub/two.txt", dir);
+	fm_slurp(p, buf, sizeof(buf));
+	TAP_CHECKF(t, strcmp(buf, "TWO") == 0, "tree nested got '%s'", buf);
+
+	vedit_free(v);
+	memio_free(&m);
+	snprintf(p, sizeof(p), "rm -rf %s", dir);
+	(void)system(p);
+}
 #endif
 
 const Case tap_cases[] = {
@@ -5798,6 +5870,7 @@ const Case tap_cases[] = {
 #ifdef VEDIT_FM
 	{ "fm_navigate", t_fm_navigate },
 	{ "fm_view_edit", t_fm_view_edit },
+	{ "fm_copy", t_fm_copy },
 #endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },
