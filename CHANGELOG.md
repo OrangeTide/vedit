@@ -10,6 +10,14 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.47.15] - 2026-12-19
+
+### Fixed
+- The `wasm` and `web` builds compile again. The help and tutorial buffers had
+  been gated behind `VEDIT_NO_TOOLS` along with the external-tool commands, so
+  a build without tools failed on an undeclared `dlg_help`. The shared
+  read-only-buffer helpers now sit outside that gate.
+
 ## [1.47.14] - 2026-12-19
 
 ### Added

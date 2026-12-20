@@ -33481,7 +33481,11 @@ vcs_refresh(Editor *e)
 		return;
 	}
 }
-/* A growable byte sink the filter emit callback appends to. */
+#endif /* VEDIT_NO_TOOLS */
+
+/* A growable byte sink the filter emit callback appends to. This and fmt_emit
+ * are shared by the tool output and the always-available help and tutorial
+ * buffers, so they stay outside the VEDIT_NO_TOOLS gate. */
 struct fmtbuf {
 	char	*buf;
 	size_t	len, cap;
@@ -33513,6 +33517,7 @@ fmt_emit(void *sink, const char *buf, size_t n)
 	b->len += n;
 }
 
+#ifndef VEDIT_NO_TOOLS
 /* Replace the whole buffer with buf[0..len) as one undo step, mapping a single
  * trailing newline to the final-newline flag the way a file load does, and
  * keeping the cursor on its line number. */
@@ -34083,6 +34088,13 @@ vcslog_footer(void *ctx)
 	return "Enter show the commit  d diff the file against it";
 }
 
+#endif /* VEDIT_NO_TOOLS */
+
+/* The read-only synthetic buffers (help, tutorial, and the build output) share
+ * the helpers below. Help and tutorial are always available, so this cluster
+ * sits outside the VEDIT_NO_TOOLS gate; the build output reuses it from inside
+ * the gate. */
+
 /* Open text as a read-only buffer titled label with the named grammar. */
 static int
 vcs_open_text(Editor *e, const char *text, size_t len, const char *label,
@@ -34213,6 +34225,7 @@ dlg_tutorial_show(Editor *e, const Tutorial *t)
 	free(b.buf);
 }
 
+#ifndef VEDIT_NO_TOOLS
 /* Alt+F5 / View > Output: show the last command's captured output as a
  * read-only "*Build*" buffer, colored by the "build" grammar. Reopening after
  * another run refreshes it in place. The cursor starts on the first diagnostic;
