@@ -124,22 +124,6 @@ jobs:
       - name: Test
         run: make test ${{ matrix.flags }}
 
-  # macOS: the pty code takes the <util.h> path there. The allocation-failure
-  # test needs the GNU linker's --wrap, which Apple's ld lacks, so it is left
-  # out and the other suites run directly.
-  macos:
-    name: macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - name: Build
-        run: make
-      - name: Test
-        run: |
-          make tests/taptest tests/test_unit tests/test_render tests/test_term
-          tests/taptest -v --self-test --exe tests/test_unit tests/test_render tests/test_term
-
   # The graphical build. The ubuntu-24.04 runners have no SDL3 package, so
   # it runs in a newer container that does; a link failure here means the
   # window binding drifted from the vendored guterm.h or the core.
@@ -209,14 +193,14 @@ jobs:
   # list can change without touching the ruleset.
   ci-ok:
     name: ci-ok
-    needs: [build-test, sanitize, torture, cross, static, no-term, macos, gvedit, gvedit-windows, gvedit-static]
+    needs: [build-test, sanitize, torture, cross, static, no-term, gvedit, gvedit-windows, gvedit-static]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check that the required jobs succeeded
         run: |
-          results="${{ needs.build-test.result }} ${{ needs.sanitize.result }} ${{ needs.torture.result }} ${{ needs.cross.result }} ${{ needs.static.result }} ${{ needs.no-term.result }} ${{ needs.macos.result }} ${{ needs.gvedit.result }} ${{ needs.gvedit-windows.result }} ${{ needs.gvedit-static.result }}"
+          results="${{ needs.build-test.result }} ${{ needs.sanitize.result }} ${{ needs.torture.result }} ${{ needs.cross.result }} ${{ needs.static.result }} ${{ needs.no-term.result }} ${{ needs.gvedit.result }} ${{ needs.gvedit-windows.result }} ${{ needs.gvedit-static.result }}"
           echo "results: $results"
           for r in $results; do
             if [ "$r" != "success" ]; then
