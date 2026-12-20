@@ -86,6 +86,12 @@ struct vedit *vedit_new(const struct vedit_io *io);
  * buffer. Returns 0, or -1 on a read error other than "not found". */
 int vedit_open(struct vedit *v, const char *path);
 
+/* Queue another file, opened in its own buffer once vedit_run() has the screen
+ * up (so it can prompt for swap recovery). Call it after vedit_open() for the
+ * second and later files. path must outlive vedit_run(). Returns 0, or -1 when
+ * out of memory, in which case the file is dropped. */
+int vedit_queue_file(struct vedit *v, const char *path);
+
 /* Deliver a new terminal size (for example from telnet NAWS or a caught
  * resize). The run loop picks up the change and repaints. */
 void vedit_set_size(struct vedit *v, int rows, int cols);

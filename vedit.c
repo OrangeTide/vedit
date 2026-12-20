@@ -35361,7 +35361,7 @@ usage(void)
 {
 	fprintf(stderr,
 	    "usage: %s [--utf8|--dec|-a|--ascii] [--16color|--256color]"
-	    " [--scroll] [--config FILE|--no-config] [file]\n"
+	    " [--scroll] [--config FILE|--no-config] [file ...]\n"
 	    "\n"
 	    "A single-file visual text editor for primitive terminals.\n"
 	    "\n"
@@ -37847,6 +37847,9 @@ editor_teardown(Editor *e)
 struct vedit {
 	Editor	e;
 	int		registered;	/* buffer 0 registered yet */
+	const char	**more;		/* extra files to open after the screen is up */
+	int		nmore;
+	int		more_cap;
 };
 
 /* Create an editor bound to the host's io vtable. Returns NULL on failure. */
@@ -37918,6 +37921,26 @@ vedit_open(struct vedit *v, const char *path)
 #endif
 	tbl_sync_file(&v->e);
 	vcs_refresh(&v->e);
+	return 0;
+}
+
+/* Queue another file to open in its own buffer once vedit_run() has the screen
+ * up. Use it for the second and later files named on the command line, after
+ * vedit_open() has taken the first. path must outlive vedit_run() (argv does).
+ * Returns 0, or -1 when out of memory, in which case the file is dropped. */
+int
+vedit_queue_file(struct vedit *v, const char *path)
+{
+	if (v->nmore >= v->more_cap) {
+		int nc = v->more_cap ? v->more_cap * 2 : 4;
+		const char **nm = realloc(v->more, (size_t)nc * sizeof(*nm));
+
+		if (!nm)
+			return -1;
+		v->more = nm;
+		v->more_cap = nc;
+	}
+	v->more[v->nmore++] = path;
 	return 0;
 }
 
@@ -38331,6 +38354,19 @@ vedit_run(struct vedit *v)
 		swap_adopt(e, e->load_mtime, action);
 		buf_save(e, &e->bufs[e->cur]);
 	}
+	if (v->nmore > 0) {
+		int k;
+
+		/* Each extra file opens in its own buffer (and runs its own swap
+		 * recovery). buf_open leaves the view on the last one, so return
+		 * it to the first file afterward. */
+		for (k = 0; k < v->nmore; k++)
+			buf_open(e, v->more[k]);
+		buf_switch(e, 0);
+		free(v->more);
+		v->more = NULL;
+		v->nmore = v->more_cap = 0;
+	}
 	ed_render(e, e->d);
 	rc = editor_loop(e);
 	g_crash_ed = NULL;
@@ -38345,6 +38381,7 @@ vedit_free(struct vedit *v)
 		return;
 	if (g_crash_ed == &v->e)	/* do not flush a freed editor on a later crash */
 		g_crash_ed = NULL;
+	free(v->more);			/* unopened if vedit_run() never ran */
 	editor_teardown(&v->e);
 	free(v);
 }
@@ -46978,7 +47015,8 @@ main(int argc, char **argv)
 	struct vedit_io io;
 	struct vedit *v;
 	struct cfg *cfg = NULL;
-	const char *file = NULL;
+	const char **files = NULL;
+	int nfiles = 0;
 	const char *cfg_opt = NULL;
 	char cfg_path[PATH_MAX];
 	int rc, i, no_config = 0;
@@ -47017,6 +47055,11 @@ main(int argc, char **argv)
 #endif
 	if (argv[0])
 		progname = argv[0];
+	files = calloc((size_t)(argc > 1 ? argc - 1 : 1), sizeof(*files));
+	if (!files) {
+		fprintf(stderr, "%s: out of memory\n", progname);
+		return 1;
+	}
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-h") == 0 ||
 		    strcmp(argv[i], "--help") == 0) {
@@ -47082,12 +47125,7 @@ main(int argc, char **argv)
 			continue;
 		}
 #endif
-		if (!file) {
-			file = argv[i];
-			continue;
-		}
-		fprintf(stderr, "%s: too many arguments\n", progname);
-		return 1;
+		files[nfiles++] = argv[i];
 	}
 #ifdef VEDIT_GUI
 	/* The window stands in for the terminal: a UTF-8, 256 color client
@@ -47141,8 +47179,10 @@ main(int argc, char **argv)
 #ifdef VEDIT_TERM
 	io.poll_fds = tty_poll_fds;	/* enable terminal-buffer multiplexing */
 
-	if (file && strcmp(file, "--term-demo") == 0)
+	if (nfiles == 1 && strcmp(files[0], "--term-demo") == 0) {
+		free(files);
 		return term_demo(&io);
+	}
 #endif
 #endif /* VEDIT_GUI */
 
@@ -47184,13 +47224,21 @@ main(int argc, char **argv)
 			vedit_set_mail(v, cli_mail_setup(md));
 	}
 #endif
-	if (file && vedit_open(v, file) < 0) {
-		fprintf(stderr, "%s: %s: %s\n", progname, file,
+	/* The first file fills the initial buffer; the rest are queued and
+	 * opened in new buffers once the screen is up, so each can prompt for
+	 * swap recovery. The view opens on the first file. */
+	if (nfiles > 0 && vedit_open(v, files[0]) < 0) {
+		fprintf(stderr, "%s: %s: %s\n", progname, files[0],
 		    strerror(errno));
+		free(files);
 		vedit_free(v);
 		vedit_cfg_free(cfg);
 		return 1;
 	}
+	for (i = 1; i < nfiles; i++)
+		vedit_queue_file(v, files[i]);
+	free(files);
+	files = NULL;
 	rc = vedit_run(v);
 	if (g_sig_quit) {
 		int sig = (int)g_sig_quit;
@@ -47299,14 +47347,8 @@ main(int argc, char **argv)
 {
 	struct vedit_io io = {0};
 	struct vedit *v;
-	const char *file = NULL;
-	int i, rc;
+	int i, rc, opened = 0;
 
-	for (i = 1; i < argc; i++)
-		if (argv[i][0] != '-') {
-			file = argv[i];
-			break;
-		}
 	io.read = wasi_io_read;
 	io.write = wasi_io_write;
 	io.poll = wasi_io_poll;
@@ -47314,9 +47356,18 @@ main(int argc, char **argv)
 	v = vedit_new(&io);
 	if (!v)
 		return 1;
-	if (file && vedit_open(v, file) < 0) {
-		vedit_free(v);
-		return 1;
+	for (i = 1; i < argc; i++) {
+		if (argv[i][0] == '-')
+			continue;
+		if (!opened) {
+			if (vedit_open(v, argv[i]) < 0) {
+				vedit_free(v);
+				return 1;
+			}
+			opened = 1;
+		} else {
+			vedit_queue_file(v, argv[i]);
+		}
 	}
 	rc = vedit_run(v);
 	vedit_free(v);

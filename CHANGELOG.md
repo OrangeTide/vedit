@@ -10,6 +10,14 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.47.14] - 2026-12-19
+
+### Added
+- The command line takes more than one file. The first opens in the view and
+  each later one opens in its own buffer, so `vedit a.c b.c c.c` starts with
+  three buffers and the tab strip across the top. The extra files open once
+  the screen is up, so each can still prompt for swap recovery.
+
 ## [1.47.6] - 2026-10-27
 
 ### Added

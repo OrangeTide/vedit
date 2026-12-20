@@ -6,8 +6,13 @@ variables that control it, the window build, and Windows.
 ## Command line
 
 ```
-vedit [options] [file]
+vedit [options] [file ...]
 ```
+
+Name more than one file to open each in its own buffer. The first file fills
+the view and the rest wait behind it; the numbered tab strip across the top
+shows them all (chapter 1). Switch between them by clicking a tab, with
+`Alt+N`, or with `F8` for the last-used buffer.
 
 | Option | Effect |
 |---|---|
