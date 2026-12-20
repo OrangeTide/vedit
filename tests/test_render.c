@@ -4385,16 +4385,18 @@ t_tutorial_buffer(Test *t)
 	TAP_ASSERT(t, v != NULL);
 	TAP_ASSERT(t, TUTORIAL_COUNT > 0);
 
-	before = v->e.nbuf;
+	before = v->e.nbuf;			/* 0: vedit_run has not run */
 	dlg_tutorial_show(&v->e, &g_tutorials[0]);
-	TAP_CHECKF(t, v->e.nbuf == before + 1, "opened %d buffers, want 1",
+	/* the empty buffer is registered as slot 0 and the tutorial opens
+	 * beside it, so two buffers now exist */
+	TAP_CHECKF(t, v->e.nbuf == before + 2, "opened %d buffers, want 2",
 	    v->e.nbuf - before);
 	TAP_CHECK(t, v->e.t->readonly);
 	TAP_CHECK(t, strstr(buf_name_at(&v->e, v->e.cur),
 	    g_tutorials[0].title) != NULL);
 
 	dlg_tutorial_show(&v->e, &g_tutorials[0]);	/* refresh, no new copy */
-	TAP_CHECK(t, v->e.nbuf == before + 1);
+	TAP_CHECK(t, v->e.nbuf == before + 2);
 
 	vedit_free(v);
 	memio_free(&m);

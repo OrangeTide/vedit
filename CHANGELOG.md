@@ -10,6 +10,15 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.8] - 2026-12-20
+
+### Fixed
+- `buf_open` now registers the initial buffer as slot 0 before opening another
+  one, instead of orphaning its text. The command-line editor was unaffected
+  (`vedit_run` already registers slot 0 first), but an embedding host that
+  opened a buffer before `vedit_run` leaked the initial buffer. Clears the
+  AddressSanitizer leaks the test suite reported.
+
 ## [1.48.7] - 2026-12-20
 
 ### Added

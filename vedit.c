@@ -23489,6 +23489,19 @@ buf_open(Editor *e, const char *path)
 			return -1;
 		}
 	}
+	/* Register the flat buffer as slot 0 before opening a second one, in case
+	 * nothing has yet (vedit_run does it, but a host or a test may open a
+	 * buffer first). Otherwise buf_install_slot would park the new buffer
+	 * over an unregistered slot 0 and orphan the original Text. Only when
+	 * there is a flat buffer to keep: a terminal-only editor clears e->t. */
+	if (e->nbuf == 0 && e->t) {
+		if (buf_slot(e) < 0) {
+			text_free(nt);
+			set_status(e, "out of memory");
+			return -1;
+		}
+		buf_save(e, &e->bufs[0]);
+	}
 	i = buf_slot(e);
 	if (i < 0) {
 		text_free(nt);
@@ -38471,9 +38484,11 @@ vedit_run(struct vedit *v)
 	int rc;
 
 	if (!v->registered) {
-		if (buf_slot(e) < 0)
-			return 1;
-		buf_save(e, &e->bufs[0]);
+		if (e->nbuf == 0) {	/* buf_open may have registered it already */
+			if (buf_slot(e) < 0)
+				return 1;
+			buf_save(e, &e->bufs[0]);
+		}
 		v->registered = 1;
 	}
 	g_crash_ed = e;		/* the crash/OOM paths can now flush its swaps */
