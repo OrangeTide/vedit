@@ -5982,6 +5982,80 @@ t_fm_colors(Test *t)
 		TAP_CHECK(t, dr[col].attrs & ATTR_BOLD);	/* dirs stay bold */
 	}
 
+	/* a marked entry draws in the mark face, which wins over the exec one */
+	for (r = 0; r < v->e.fm->panel[0].n; r++)
+		if (strcmp(v->e.fm->panel[0].ent[r].name, "brun.sh") == 0)
+			v->e.fm->panel[0].ent[r].marked = 1;
+	ed_render(&v->e, v->e.d);
+	{
+		Cell *xr = &sb->cur[(size_t)xrow * sb->cols];
+
+		TAP_CHECKF(t, xr[col].fg.type == pal->fm_mark_fg.type &&
+		    xr[col].fg.index == pal->fm_mark_fg.index,
+		    "marked fg index %d, want %d", xr[col].fg.index,
+		    pal->fm_mark_fg.index);
+	}
+
+	vedit_free(v);
+	memio_free(&m);
+	snprintf(p, sizeof(p), "rm -rf %s", dir);
+	(void)system(p);
+}
+
+/* Marking with Space (or Insert): toggles the entry and steps down, never
+ * tags "..", and fm_targets then reports the marked set. */
+static void
+t_fm_mark(Test *t)
+{
+	char dir[] = "/tmp/vedit_fmmkXXXXXX";
+	char p[PATH_MAX], one[256];
+	struct tkbd_seq s;
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+	FmPanel *pan;
+
+	TAP_ASSERT(t, mkdtemp(dir) != NULL);
+	fm_touch(dir, "a.txt");
+	fm_touch(dir, "b.txt");
+	fm_touch(dir, "c.txt");
+
+	memio_init(&m, "", 0, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+	TAP_ASSERT(t, fm_open(&v->e, dir) >= 0);
+	pan = &v->e.fm->panel[0];		/* .. a.txt b.txt c.txt */
+
+	memset(&s, 0, sizeof(s));
+	s.type = TKBD_KEY;
+	s.ch = ' ';				/* on "..": no mark, cursor steps */
+	fm_key(&v->e, &s);
+	TAP_CHECK(t, !pan->ent[0].marked && pan->cur == 1);
+	fm_key(&v->e, &s);			/* mark a.txt, step to b.txt */
+	fm_key(&v->e, &s);			/* mark b.txt, step to c.txt */
+	TAP_CHECK(t, pan->ent[1].marked && pan->ent[2].marked);
+	TAP_CHECKF(t, fm_marked(pan) == 2, "marked %d, want 2",
+	    fm_marked(pan));
+	TAP_CHECK(t, fm_targets(pan, fm_marked(pan), one, sizeof(one)) == 2);
+
+	/* Insert toggles too: step back onto b.txt and clear it */
+	s.ch = 0;
+	s.key = TKBD_KEY_UP;
+	fm_key(&v->e, &s);			/* cur 3 -> 2 (c.txt) */
+	fm_key(&v->e, &s);			/* cur 2 -> 1 (b.txt) */
+	s.key = TKBD_KEY_INS;
+	fm_key(&v->e, &s);			/* unmark b.txt, step down */
+	TAP_CHECK(t, !pan->ent[1].marked);
+	TAP_CHECKF(t, fm_marked(pan) == 1, "after toggle %d, want 1",
+	    fm_marked(pan));
+
+	/* with nothing marked, a target is the entry under the cursor */
+	fm_clear_marks(pan);
+	pan->cur = 2;
+	TAP_CHECK(t, fm_targets(pan, fm_marked(pan), one, sizeof(one)) == 1);
+	TAP_CHECK(t, strcmp(one, pan->ent[2].name) == 0);
+
 	vedit_free(v);
 	memio_free(&m);
 	snprintf(p, sizeof(p), "rm -rf %s", dir);
@@ -6002,6 +6076,7 @@ const Case tap_cases[] = {
 	{ "fm_copy", t_fm_copy },
 	{ "fm_delete", t_fm_delete },
 	{ "fm_colors", t_fm_colors },
+	{ "fm_mark", t_fm_mark },
 #endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },

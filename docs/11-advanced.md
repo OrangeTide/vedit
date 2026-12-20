@@ -133,6 +133,7 @@ selects:
     guide.fg     = 60         # the hard-tab guide glyphs
     files.dir.fg = 231        # file manager: directory entries
     files.exec.fg = 114       # file manager: executable files
+    files.mark.fg = 220       # file manager: marked (tagged) entries
     reverse-bars = off        # draw the bars in reverse video
     status.normal = 33        # powerline mode segment: NORMAL
     status.insert = 34        # INSERT

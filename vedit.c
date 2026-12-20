@@ -10957,6 +10957,7 @@ typedef struct chrome_pal {
 					 * = the text color dimmed */
 	Color	fm_dir_fg;		/* file manager: a directory entry */
 	Color	fm_exec_fg;		/* file manager: an executable file */
+	Color	fm_mark_fg;		/* file manager: a marked (tagged) entry */
 	int		reverse_bars;		/* draw the bars in reverse video */
 	/* the powerline status bar (ui.statusline): the mode segment takes one
 	 * of the st_* backgrounds with st_mode_fg text, the rest cycle a, b, c */
@@ -10974,7 +10975,7 @@ static Pal chrome_dos = {
 	.title_fg = CIDX(15),
 	.bar_fg = CIDX(0), .bar_bg = CIDX(7),
 	.guide_fg = CIDX(27),	/* a blue a shade off the area; 12 at 16 colors */
-	.fm_dir_fg = CIDX(15), .fm_exec_fg = CIDX(10),
+	.fm_dir_fg = CIDX(15), .fm_exec_fg = CIDX(10), .fm_mark_fg = CIDX(11),
 	.reverse_bars = 0,
 	.st_mode_fg = CIDX(0),
 	.st_normal = CIDX(33), .st_insert = CIDX(34), .st_visual = CIDX(127),
@@ -10992,7 +10993,7 @@ static const Pal chrome_black = {
 	.title_fg = CIDX(15),
 	.bar_fg = CIDX(0), .bar_bg = CIDX(7),
 	.guide_fg = CIDX(240),	/* dark gray; 8 at 16 colors */
-	.fm_dir_fg = CIDX(15), .fm_exec_fg = CIDX(10),
+	.fm_dir_fg = CIDX(15), .fm_exec_fg = CIDX(10), .fm_mark_fg = CIDX(11),
 	.reverse_bars = 0,
 	.st_mode_fg = CIDX(0),
 	.st_normal = CIDX(33), .st_insert = CIDX(34), .st_visual = CIDX(127),
@@ -11007,7 +11008,7 @@ static const Pal chrome_plain = {
 	.title_fg = CDEF,
 	.bar_fg = CDEF, .bar_bg = CDEF,
 	.guide_fg = CDEF,
-	.fm_dir_fg = CDEF, .fm_exec_fg = CDEF,
+	.fm_dir_fg = CDEF, .fm_exec_fg = CDEF, .fm_mark_fg = CDEF,
 	.reverse_bars = 1,
 	.st_mode_fg = CDEF,
 	.st_normal = CDEF, .st_insert = CDEF, .st_visual = CDEF,
@@ -11142,6 +11143,8 @@ themes_load_cfg(const Cfg *c)
 				cfg_color(val, &p->fm_dir_fg);
 			else if (strcmp(field, "files.exec.fg") == 0)
 				cfg_color(val, &p->fm_exec_fg);
+			else if (strcmp(field, "files.mark.fg") == 0)
+				cfg_color(val, &p->fm_mark_fg);
 			else if (strcmp(field, "reverse-bars") == 0)
 				p->reverse_bars = str_bool(val, p->reverse_bars);
 			else if (strcmp(field, "status.mode.fg") == 0)
@@ -46194,6 +46197,7 @@ typedef struct fm_entry {
 	long long	 size;		/* bytes, or -1 for a directory */
 	int		 isdir;
 	int		 exec;		/* a regular file with an execute bit */
+	int		 marked;	/* tagged for a bulk operation */
 } FmEntry;
 
 typedef struct fm_panel {
@@ -46289,6 +46293,7 @@ fm_panel_add(FmPanel *pan, const char *name, int isdir, int exec,
 	pan->ent[pan->n].name = nm;
 	pan->ent[pan->n].isdir = isdir;
 	pan->ent[pan->n].exec = exec;
+	pan->ent[pan->n].marked = 0;
 	pan->ent[pan->n].size = isdir ? -1 : size;
 	pan->n++;
 	return 0;
@@ -46393,14 +46398,17 @@ fm_paint_panel(Screen *d, const Pal *p, FmPanel *pan, int x,
 			int reversed = (idx == pan->cur) && active;
 			Color efg = fg;		/* the entry's name color */
 
-			if (en->isdir)
-				at |= ATTR_BOLD;
+			if (en->isdir || en->marked)
+				at |= ATTR_BOLD;	/* a cue in a monochrome theme */
 			if (idx == pan->cur)
 				at |= active ? ATTR_REVERSE : ATTR_UNDERLINE;
 			/* Type color on the name, but not under the reverse
-			 * cursor bar, which stays one uniform color. */
+			 * cursor bar, which stays one uniform color. A mark
+			 * wins over the directory and executable faces. */
 			if (!reversed) {
-				if (en->isdir)
+				if (en->marked)
+					efg = p->fm_mark_fg;
+				else if (en->isdir)
 					efg = p->fm_dir_fg;
 				else if (en->exec)
 					efg = p->fm_exec_fg;
@@ -46435,8 +46443,8 @@ fm_render(Editor *e, Screen *d)
 	int r0 = view_row0(e), rows = text_height(e);
 	int c0 = CHROME_LEFT, cols = text_width(e);
 	int body = rows - 2, hintrow = r0 + rows - 1;
-	const char *hint = " F3 view  F4 edit  F5 copy  F6 move  F7 mkdir"
-	    "  F8 del  Tab other  q quit";
+	const char *hint = " Spc mark  F3 view  F4 edit  F5 copy  F6 move"
+	    "  F7 mkdir  F8 del  Tab other  q quit";
 
 	if (body < 1)
 		body = 1;
@@ -46605,49 +46613,128 @@ fm_copy_tree(Editor *e, const char *src, const char *dst, int depth)
 	return 0;
 }
 
-/* F5: copy the highlighted entry into the other panel's directory, the
- * twin-panel convention. Confirms first, asks again before overwriting an
- * existing name, then re-lists the destination panel. */
+/* How many entries are marked in pan (".." never counts). */
+static int
+fm_marked(const FmPanel *pan)
+{
+	int i, n = 0;
+
+	for (i = 0; i < pan->n; i++)
+		if (pan->ent[i].marked)
+			n++;
+	return n;
+}
+
+static void
+fm_clear_marks(FmPanel *pan)
+{
+	int i;
+
+	for (i = 0; i < pan->n; i++)
+		pan->ent[i].marked = 0;
+}
+
+/* Whether entry i is a target of the current operation: when anything is
+ * marked (marks != 0) the marked entries are, otherwise the entry under the
+ * cursor is. ".." is never a target. */
+static int
+fm_is_target(const FmPanel *pan, int marks, int i)
+{
+	if (strcmp(pan->ent[i].name, "..") == 0)
+		return 0;
+	return marks ? pan->ent[i].marked : i == pan->cur;
+}
+
+/* Count the operation targets, and when there is exactly one copy its name
+ * into one[] for the prompt. */
+static int
+fm_targets(const FmPanel *pan, int marks, char *one, size_t onesz)
+{
+	int i, n = 0;
+
+	for (i = 0; i < pan->n; i++) {
+		if (!fm_is_target(pan, marks, i))
+			continue;
+		if (one && n == 0)
+			snprintf(one, onesz, "%s", pan->ent[i].name);
+		n++;
+	}
+	return n;
+}
+
+/* Toggle the mark on the entry under the cursor (never ".."), then step down,
+ * so a run of Space or Insert tags a span the way a twin-panel manager does. */
+static void
+fm_toggle_mark(FmPanel *pan)
+{
+	if (pan->cur < 0 || pan->cur >= pan->n)
+		return;
+	if (strcmp(pan->ent[pan->cur].name, "..") != 0)
+		pan->ent[pan->cur].marked ^= 1;
+	if (pan->cur < pan->n - 1)
+		pan->cur++;
+}
+
+/* F5: copy the marked entries, or the one under the cursor, into the other
+ * panel's directory, the twin-panel convention. Confirms first, asks again
+ * before overwriting an existing name, then re-lists the destination panel. */
 static Req
 fm_copy(Editor *e)
 {
 	Fm *fm = e->fm;
 	FmPanel *src = &fm->panel[fm->active];
 	FmPanel *dstp = &fm->panel[fm->active ^ 1];
-	FmEntry *en;
-	char spath[PATH_MAX], dpath[PATH_MAX], msg[PATH_MAX + 300];
-	Vstat st;
+	int marks = fm_marked(src), n, i, done = 0;
+	char one[256], msg[PATH_MAX + 300];
 
-	if (src->cur < 0 || src->cur >= src->n)
-		return REQ_CONTINUE;
-	en = &src->ent[src->cur];
-	if (strcmp(en->name, "..") == 0) {
-		set_status(e, "cannot copy ..");
-		return REQ_CONTINUE;
-	}
 	if (strcmp(src->dir, dstp->dir) == 0) {
 		set_status(e, "both panels are the same directory");
 		return REQ_CONTINUE;
 	}
-	if (snprintf(spath, sizeof(spath), "%s/%s", src->dir, en->name) >=
-	    (int)sizeof(spath) ||
-	    snprintf(dpath, sizeof(dpath), "%s/%s", dstp->dir, en->name) >=
-	    (int)sizeof(dpath)) {
-		set_status(e, "path too long");
+	n = fm_targets(src, marks, one, sizeof(one));
+	if (n == 0) {
+		set_status(e, "nothing to copy");
 		return REQ_CONTINUE;
 	}
-	snprintf(msg, sizeof(msg), "Copy %s to %s?", en->name, dstp->dir);
+	if (n == 1)
+		snprintf(msg, sizeof(msg), "Copy %s to %s?", one, dstp->dir);
+	else
+		snprintf(msg, sizeof(msg), "Copy %d items to %s?", n,
+		    dstp->dir);
 	if (!dlg_confirm_yesno(e, msg))
 		return REQ_CONTINUE;
-	if (g_vfs->stat(dpath, &st) == 0) {
-		snprintf(msg, sizeof(msg), "%s exists in %s. Overwrite?",
-		    en->name, dstp->dir);
-		if (!dlg_confirm_yesno(e, msg))
-			return REQ_CONTINUE;
+	for (i = 0; i < src->n; i++) {
+		FmEntry *en = &src->ent[i];
+		char spath[PATH_MAX], dpath[PATH_MAX];
+		Vstat st;
+
+		if (!fm_is_target(src, marks, i))
+			continue;
+		if (snprintf(spath, sizeof(spath), "%s/%s", src->dir,
+		    en->name) >= (int)sizeof(spath) ||
+		    snprintf(dpath, sizeof(dpath), "%s/%s", dstp->dir,
+		    en->name) >= (int)sizeof(dpath)) {
+			set_status(e, "path too long");
+			break;
+		}
+		if (g_vfs->stat(dpath, &st) == 0) {
+			snprintf(msg, sizeof(msg), "%s exists in %s. Overwrite?",
+			    en->name, dstp->dir);
+			if (!dlg_confirm_yesno(e, msg))
+				continue;
+		}
+		if (fm_copy_tree(e, spath, dpath, 0) != 0)
+			break;			/* status already set */
+		done++;
 	}
-	if (fm_copy_tree(e, spath, dpath, 0) == 0)
-		set_status(e, "copied %s", en->name);
+	fm_clear_marks(src);
 	fm_panel_list(dstp);
+	if (done == n) {
+		if (n == 1)
+			set_status(e, "copied %s", one);
+		else
+			set_status(e, "copied %d items", n);
+	}
 	return REQ_CONTINUE;
 }
 
@@ -46763,125 +46850,169 @@ fm_remove_tree(Editor *e, const char *path, int depth)
 	return 0;
 }
 
-/* F6: move or rename the entry under the cursor. When the two panels show
- * different directories it moves into the other panel's directory; when they
- * show the same directory it renames in place, prompting for the new name. A
- * rename across filesystems falls back to a copy then a remove of the source. */
+/* Rename the single entry `one` within src->dir, prompting for the new name.
+ * F6 takes this path when both panels show the same directory. */
+static Req
+fm_rename_one(Editor *e, FmPanel *src, const char *one)
+{
+	char spath[PATH_MAX], dpath[PATH_MAX], newname[256];
+
+	snprintf(newname, sizeof(newname), "%s", one);
+	if (!dlg_prompt_line(e, "Rename to: ", newname, sizeof(newname)))
+		return REQ_CONTINUE;			/* cancelled */
+	if (!newname[0] || strcmp(newname, one) == 0)
+		return REQ_CONTINUE;
+	if (strchr(newname, '/')) {
+		set_status(e, "a name may not contain '/'");
+		return REQ_CONTINUE;
+	}
+	if (snprintf(spath, sizeof(spath), "%s/%s", src->dir, one) >=
+	    (int)sizeof(spath) ||
+	    snprintf(dpath, sizeof(dpath), "%s/%s", src->dir, newname) >=
+	    (int)sizeof(dpath)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	if (g_vfs->replace(spath, dpath) != 0) {
+		set_status(e, "cannot rename %s: %s", one, strerror(errno));
+		return REQ_CONTINUE;
+	}
+	fm_clear_marks(src);
+	fm_panel_list(src);
+	set_status(e, "renamed to %s", newname);
+	return REQ_CONTINUE;
+}
+
+/* F6: move the marked entries, or the one under the cursor, into the other
+ * panel's directory. When both panels show the same directory and there is a
+ * single target, it renames in place instead. A move across filesystems falls
+ * back to a copy then a remove of the source. */
 static Req
 fm_move(Editor *e)
 {
 	Fm *fm = e->fm;
 	FmPanel *src = &fm->panel[fm->active];
 	FmPanel *dstp = &fm->panel[fm->active ^ 1];
-	FmEntry *en;
-	char spath[PATH_MAX], dpath[PATH_MAX], msg[PATH_MAX + 300];
-	char newname[256] = "";
-	int same;
+	int marks = fm_marked(src), same, n, i, done = 0;
+	char one[256], msg[PATH_MAX + 300];
 
-	if (src->cur < 0 || src->cur >= src->n)
-		return REQ_CONTINUE;
-	en = &src->ent[src->cur];
-	if (strcmp(en->name, "..") == 0) {
-		set_status(e, "cannot move ..");
-		return REQ_CONTINUE;
-	}
-	if (snprintf(spath, sizeof(spath), "%s/%s", src->dir, en->name) >=
-	    (int)sizeof(spath)) {
-		set_status(e, "path too long");
-		return REQ_CONTINUE;
-	}
 	same = strcmp(src->dir, dstp->dir) == 0;
-	if (same) {				/* rename in place */
-		snprintf(newname, sizeof(newname), "%s", en->name);
-		if (!dlg_prompt_line(e, "Rename to: ", newname,
-		    sizeof(newname)))
-			return REQ_CONTINUE;		/* cancelled */
-		if (!newname[0] || strcmp(newname, en->name) == 0)
-			return REQ_CONTINUE;
-		if (strchr(newname, '/')) {
-			set_status(e, "a name may not contain '/'");
-			return REQ_CONTINUE;
-		}
-		if (snprintf(dpath, sizeof(dpath), "%s/%s", src->dir,
-		    newname) >= (int)sizeof(dpath)) {
-			set_status(e, "path too long");
+	n = fm_targets(src, marks, one, sizeof(one));
+	if (n == 0) {
+		set_status(e, "nothing to move");
+		return REQ_CONTINUE;
+	}
+	if (same) {
+		if (n != 1) {
+			set_status(e, "both panels are the same directory");
 			return REQ_CONTINUE;
 		}
-	} else {				/* move to the other panel */
-		if (snprintf(dpath, sizeof(dpath), "%s/%s", dstp->dir,
+		return fm_rename_one(e, src, one);
+	}
+	if (n == 1)
+		snprintf(msg, sizeof(msg), "Move %s to %s?", one, dstp->dir);
+	else
+		snprintf(msg, sizeof(msg), "Move %d items to %s?", n,
+		    dstp->dir);
+	if (!dlg_confirm_yesno(e, msg))
+		return REQ_CONTINUE;
+	for (i = 0; i < src->n; i++) {
+		FmEntry *en = &src->ent[i];
+		char spath[PATH_MAX], dpath[PATH_MAX];
+
+		if (!fm_is_target(src, marks, i))
+			continue;
+		if (snprintf(spath, sizeof(spath), "%s/%s", src->dir,
+		    en->name) >= (int)sizeof(spath) ||
+		    snprintf(dpath, sizeof(dpath), "%s/%s", dstp->dir,
 		    en->name) >= (int)sizeof(dpath)) {
 			set_status(e, "path too long");
-			return REQ_CONTINUE;
+			break;
 		}
-		snprintf(msg, sizeof(msg), "Move %s to %s?", en->name,
-		    dstp->dir);
-		if (!dlg_confirm_yesno(e, msg))
-			return REQ_CONTINUE;
-	}
-	if (g_vfs->replace(spath, dpath) != 0) {
-		if (errno != EXDEV) {
-			set_status(e, "cannot move %s: %s", en->name,
-			    strerror(errno));
-			return REQ_CONTINUE;
+		if (g_vfs->replace(spath, dpath) != 0) {
+			if (errno != EXDEV) {
+				set_status(e, "cannot move %s: %s", en->name,
+				    strerror(errno));
+				break;
+			}
+			/* a different filesystem: copy across, drop the source */
+			if (fm_copy_tree(e, spath, dpath, 0) != 0 ||
+			    fm_remove_tree(e, spath, 0) != 0)
+				break;		/* status already set */
 		}
-		/* a different filesystem: copy across, then drop the source */
-		if (fm_copy_tree(e, spath, dpath, 0) != 0 ||
-		    fm_remove_tree(e, spath, 0) != 0)
-			return REQ_CONTINUE;		/* status already set */
+		done++;
 	}
-	if (same)
-		set_status(e, "renamed to %s", newname);
-	else
-		set_status(e, "moved %s", en->name);
+	fm_clear_marks(src);
 	fm_panel_list(src);
-	if (!same)
-		fm_panel_list(dstp);
+	fm_panel_list(dstp);
 	if (src->cur >= src->n)
 		src->cur = src->n - 1;
 	if (src->cur < 0)
 		src->cur = 0;
+	if (done == n) {
+		if (n == 1)
+			set_status(e, "moved %s", one);
+		else
+			set_status(e, "moved %d items", n);
+	}
 	return REQ_CONTINUE;
 }
 
-/* F8 or Delete: remove the entry under the cursor, confirmed first, with a
- * second confirm that names the count before a non-empty directory goes. */
+/* F8 or Delete: remove the marked entries, or the one under the cursor.
+ * Confirms first, and a single non-empty directory draws a second confirm that
+ * names its count; a bulk delete relies on the count in the first confirm. */
 static Req
 fm_delete(Editor *e)
 {
 	Fm *fm = e->fm;
 	FmPanel *pan = &fm->panel[fm->active];
-	FmEntry *en;
-	char path[PATH_MAX], msg[PATH_MAX + 300];
-	Vstat st;
+	int marks = fm_marked(pan), n, i, done = 0;
+	char one[256], msg[PATH_MAX + 300];
 
-	if (pan->cur < 0 || pan->cur >= pan->n)
-		return REQ_CONTINUE;
-	en = &pan->ent[pan->cur];
-	if (strcmp(en->name, "..") == 0) {
-		set_status(e, "cannot delete ..");
+	n = fm_targets(pan, marks, one, sizeof(one));
+	if (n == 0) {
+		set_status(e, "nothing to delete");
 		return REQ_CONTINUE;
 	}
-	if (snprintf(path, sizeof(path), "%s/%s", pan->dir, en->name) >=
-	    (int)sizeof(path)) {
-		set_status(e, "path too long");
-		return REQ_CONTINUE;
-	}
-	snprintf(msg, sizeof(msg), "Delete %s?", en->name);
+	if (n == 1)
+		snprintf(msg, sizeof(msg), "Delete %s?", one);
+	else
+		snprintf(msg, sizeof(msg), "Delete %d items?", n);
 	if (!dlg_confirm_yesno(e, msg))
 		return REQ_CONTINUE;
-	if (g_vfs->stat(path, &st) == 0 && st.is_dir) {
-		int n = fm_dir_count(path);
+	if (n == 1) {			/* a non-empty directory asks again */
+		char path[PATH_MAX];
+		Vstat st;
 
-		if (n > 0) {
-			snprintf(msg, sizeof(msg),
-			    "%s holds %d item%s. Delete all of it?",
-			    en->name, n, n == 1 ? "" : "s");
-			if (!dlg_confirm_yesno(e, msg))
-				return REQ_CONTINUE;
+		if (snprintf(path, sizeof(path), "%s/%s", pan->dir, one) <
+		    (int)sizeof(path) && g_vfs->stat(path, &st) == 0 &&
+		    st.is_dir) {
+			int c = fm_dir_count(path);
+
+			if (c > 0) {
+				snprintf(msg, sizeof(msg),
+				    "%s holds %d item%s. Delete all of it?",
+				    one, c, c == 1 ? "" : "s");
+				if (!dlg_confirm_yesno(e, msg))
+					return REQ_CONTINUE;
+			}
 		}
 	}
-	if (fm_remove_tree(e, path, 0) == 0)
-		set_status(e, "deleted %s", en->name);
+	for (i = 0; i < pan->n; i++) {
+		char path[PATH_MAX];
+
+		if (!fm_is_target(pan, marks, i))
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", pan->dir,
+		    pan->ent[i].name) >= (int)sizeof(path)) {
+			set_status(e, "path too long");
+			break;
+		}
+		if (fm_remove_tree(e, path, 0) != 0)
+			break;			/* status already set */
+		done++;
+	}
+	fm_clear_marks(pan);
 	fm_panel_list(pan);
 	if (strcmp(fm->panel[0].dir, fm->panel[1].dir) == 0)
 		fm_panel_list(&fm->panel[fm->active ^ 1]);
@@ -46889,6 +47020,12 @@ fm_delete(Editor *e)
 		pan->cur = pan->n - 1;
 	if (pan->cur < 0)
 		pan->cur = 0;
+	if (done == n) {
+		if (n == 1)
+			set_status(e, "deleted %s", one);
+		else
+			set_status(e, "deleted %d items", n);
+	}
 	return REQ_CONTINUE;
 }
 
@@ -46957,6 +47094,9 @@ fm_key(Editor *e, const struct tkbd_seq *seq)
 	case TKBD_KEY_F8:
 	case TKBD_KEY_DEL:
 		return fm_delete(e);
+	case TKBD_KEY_INS:
+		fm_toggle_mark(pan);	/* tag for a bulk operation */
+		break;
 	case TKBD_KEY_BACKSPACE:
 	case TKBD_KEY_BACKSPACE2: {
 		char up[PATH_MAX];
@@ -46987,6 +47127,8 @@ fm_key(Editor *e, const struct tkbd_seq *seq)
 			fm_panel_list(pan);
 			pan->cur = 0;
 			pan->top = 0;
+		} else if (ch == ' ') {
+			fm_toggle_mark(pan);	/* tag for a bulk operation */
 		}
 		break;
 	}

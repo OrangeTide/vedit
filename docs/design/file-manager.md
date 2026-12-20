@@ -159,12 +159,12 @@ top, and a later option for other sort keys (see Open questions).
 - **Theming.** The panels draw through the chrome palette already used by the
   frame and the picker. Two entry faces live on that palette (`Pal`) and are
   set from a `[theme]` section: `files.dir.fg` for directory entries (bold by
-  default, bright white) and `files.exec.fg` for executable files (green).
-  Executability is read from the permission bits during listing. The symlink
-  and marked-entry faces the first sketch named are not built: a symlink face
-  needs an `lstat` the VFS does not yet expose (its `stat` follows the link),
-  and a marked face needs the deferred multi-select. The active panel's
-  highlighted row uses the reverse-video selection bar.
+  default, bright white), `files.exec.fg` for executable files (green), and
+  `files.mark.fg` for marked entries (bold yellow, winning over the directory
+  and executable faces). Executability is read from the permission bits during
+  listing. The symlink face the first sketch named is not built: it needs an
+  `lstat` the VFS does not yet expose (its `stat` follows the link). The active
+  panel's highlighted row uses the reverse-video selection bar.
 
 ## Layout and rendering
 
@@ -205,15 +205,21 @@ Commander, Midnight Commander, or FAR is at home.
 | Enter | descend into a directory, or open the file into a buffer |
 | Backspace, `..` row | go to the parent directory |
 | Tab | switch the active panel |
+| Space, Insert | toggle the mark on the entry, then step down |
 | Ctrl-R | re-list both panels from disk |
-| Ctrl-H | toggle hidden (dotfile) entries |
+| `.` | toggle hidden (dotfile) entries |
 | F3 | view the file read-only (open it as a read-only buffer) |
 | F4 | edit the file (open it as a normal buffer, leaving the manager open) |
-| F5 | copy the entry to the other panel's directory |
-| F6 | move or rename the entry to the other panel's directory |
+| F5 | copy the entry (or the marked set) to the other panel's directory |
+| F6 | move or rename the entry (or move the marked set) |
 | F7 | make a directory in the active panel |
-| F8, Delete | delete the entry |
+| F8, Delete | delete the entry (or the marked set) |
 | `q`, Esc | close the manager |
+
+A file operation (F5, F6, F8) acts on the marked entries when the active panel
+has any, otherwise on the entry under the cursor, the twin-panel convention. A
+bulk operation confirms once, naming the count; a copy still asks per file
+before an overwrite. F6 only renames in place for a single target.
 
 The legend keys route through the existing config keymap engine the same way the
 built-in personalities do, so a config can rebind them; the function-key layout
@@ -300,10 +306,12 @@ is testable on its own:
 Each step is one commit, version bumped per the project rule, and lands with
 tests before the next begins.
 
-Deferred past the first version: multi-select (tag entries with Insert or Space
-for bulk copy/move/delete), a tree view, filtering by glob, a size/time/extension
-sort menu, following a symlink to its target directory, and remembering the two
-panels' directories across sessions.
+Built after the first version: dedicated `[color]` faces for directory and
+executable entries, and multi-select (tag entries with Space or Insert for a
+bulk copy, move, or delete) with its marked face. Still deferred: a tree view,
+filtering by glob, a size/time/extension sort menu, following a symlink to its
+target directory (and a symlink face, which needs an `lstat` VFS op), and
+remembering the two panels' directories across sessions.
 
 ## Testing
 

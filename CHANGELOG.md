@@ -10,6 +10,15 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.6] - 2026-12-20
+
+### Added
+- File manager: multi-select. `Space` or `Insert` tags the entry under the
+  cursor (and steps down); `F5` copy, `F6` move, and `F8` delete then act on the
+  whole tagged set, confirming once and naming the count. With nothing tagged
+  they act on the entry under the cursor as before. Tagged entries draw in a
+  dedicated marked face (bold yellow by default), themed with `files.mark.fg`.
+
 ## [1.48.5] - 2026-12-20
 
 ### Added
