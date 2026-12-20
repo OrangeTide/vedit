@@ -10,6 +10,12 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.11] - 2026-12-20
+
+### Changed
+- Pascal and BASIC number literals now use a distinct color instead of
+  sharing the string color, so numbers and strings read apart.
+
 ## [1.48.10] - 2026-12-20
 
 ### Added
