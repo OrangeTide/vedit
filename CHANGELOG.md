@@ -10,6 +10,13 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.4] - 2026-12-20
+
+### Changed
+- The file manager and the file browser now share one directory walk
+  (`dir_list`), instead of each carrying its own copy of the opendir, hidden
+  file skip, and stat loop. No change in behavior.
+
 ## [1.48.3] - 2026-12-20
 
 ### Added

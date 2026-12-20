@@ -27540,6 +27540,42 @@ typedef struct filepick {
 	char		 chosen[PATH_MAX];	/* result on PICK_DONE */
 } Filepick;
 
+/* Read dir and hand each entry other than "." and ".." to add(). With
+ * want_hidden clear, dotfile entries are skipped. An entry whose stat fails
+ * (a dangling link, no permission) is dropped rather than aborting the walk.
+ * Returns 0, or -1 when the directory could not be opened. Shared by the file
+ * browser and the file manager; the ".." entry and sorting are left to the
+ * caller, since the two differ on both. */
+static int
+dir_list(const char *dir, int want_hidden,
+    void (*add)(void *ctx, const char *name, int isdir, long long size),
+    void *ctx)
+{
+	DIR *dp = opendir(dir);
+	struct dirent *de;
+
+	if (!dp)
+		return -1;
+	while ((de = readdir(dp)) != NULL) {
+		char path[PATH_MAX];
+		Vstat st;
+
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		if (!want_hidden && de->d_name[0] == '.')
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", dir, de->d_name) >=
+		    (int)sizeof(path))
+			continue;
+		if (g_vfs->stat(path, &st) != 0)
+			continue;
+		add(ctx, de->d_name, st.is_dir ? 1 : 0, (long long)st.size);
+	}
+	closedir(dp);
+	return 0;
+}
+
 static void
 filepick_clear(Filepick *fp)
 {
@@ -27560,55 +27596,48 @@ filepick_cmp(const void *a, const void *b)
 	return strcmp(x->name, y->name);
 }
 
-/* Read fp->dir into fp->ent (directories first, then files, each sorted). */
+/* One dir_list entry: store the name with a trailing '/' on a directory. The
+ * browser has no use for the size. */
+static void
+filepick_add(void *ctx, const char *name, int isdir, long long size)
+{
+	Filepick *fp = ctx;
+	int len;
+	char *nm;
+
+	(void)size;
+	if (fp->n == fp->cap) {
+		int nc = fp->cap ? fp->cap * 2 : 32;
+		Fpent *ne = realloc(fp->ent, (size_t)nc * sizeof(*ne));
+
+		if (!ne)
+			return;
+		fp->ent = ne;
+		fp->cap = nc;
+	}
+	len = (int)strlen(name);
+	nm = malloc((size_t)len + 2);
+	if (!nm)
+		return;
+	memcpy(nm, name, (size_t)len);
+	if (isdir)
+		nm[len++] = '/';
+	nm[len] = '\0';
+	fp->ent[fp->n].name = nm;
+	fp->ent[fp->n].isdir = isdir;
+	fp->n++;
+}
+
+/* Read fp->dir into fp->ent (directories first, then files, each sorted). The
+ * browser shows dotfiles and keeps ".." as a sorted entry. */
 static void
 filepick_load(Filepick *fp)
 {
-	DIR *dp;
-	struct dirent *de;
-
 	filepick_clear(fp);
 	snprintf(fp->title, sizeof(fp->title), "%s  %s",
 	    fp->verb ? fp->verb : "Open", fp->dir);
-	dp = opendir(fp->dir);
-	if (!dp)
-		return;
-	while ((de = readdir(dp)) != NULL) {
-		char path[PATH_MAX];
-		Vstat st;
-		int isdir, len;
-		char *nm;
-
-		if (strcmp(de->d_name, ".") == 0)
-			continue;
-		if (snprintf(path, sizeof(path), "%s/%s", fp->dir,
-		    de->d_name) >= (int)sizeof(path))
-			continue;
-		if (g_vfs->stat(path, &st) != 0)
-			continue;
-		isdir = st.is_dir ? 1 : 0;
-		if (fp->n == fp->cap) {
-			int nc = fp->cap ? fp->cap * 2 : 32;
-			Fpent *ne = realloc(fp->ent, (size_t)nc * sizeof(*ne));
-
-			if (!ne)
-				break;
-			fp->ent = ne;
-			fp->cap = nc;
-		}
-		len = (int)strlen(de->d_name);
-		nm = malloc((size_t)len + 2);
-		if (!nm)
-			break;
-		memcpy(nm, de->d_name, (size_t)len);
-		if (isdir)
-			nm[len++] = '/';
-		nm[len] = '\0';
-		fp->ent[fp->n].name = nm;
-		fp->ent[fp->n].isdir = isdir;
-		fp->n++;
-	}
-	closedir(dp);
+	filepick_add(fp, "..", 1, 0);
+	dir_list(fp->dir, 1, filepick_add, fp);
 	qsort(fp->ent, (size_t)fp->n, sizeof(*fp->ent), filepick_cmp);
 }
 
@@ -46146,8 +46175,9 @@ art_key(Editor *e, const struct tkbd_seq *seq)
  * A standalone view, like the art and table views: it lives in its own
  * read-only *Files* buffer, owns both panels, paints the whole text area,
  * and takes every key through fm_key. The two panels are internal to Fm, not
- * the text split. Phase 1 is panels and navigation only; file operations and
- * the open-as-view/edit split come in later phases.
+ * the text split. It navigates and opens (Enter, F3 view, F4 edit) and does
+ * the file operations across the two panels (F5 copy, F6 move/rename, F7
+ * mkdir, F8 delete). The directory walk is shared with the browser (dir_list).
  ****************************************************************/
 
 typedef struct fm_entry {
@@ -46263,37 +46293,22 @@ fm_cmp(const void *a, const void *b)
 	return strcmp(x->name, y->name);
 }
 
-/* Read pan->dir into pan->ent: ".." first, then the sorted contents. A stat
- * that fails (a dangling link, no permission) drops that entry. */
+/* A dir_list entry for a panel: fm_panel_add bent to the callback shape. */
+static void
+fm_panel_add_cb(void *ctx, const char *name, int isdir, long long size)
+{
+	(void)fm_panel_add((FmPanel *)ctx, name, isdir, size);
+}
+
+/* Read pan->dir into pan->ent: ".." first (pinned), then the sorted contents,
+ * dotfiles shown when pan->show_hidden is set. Shares the directory walk with
+ * the file browser through dir_list. */
 static void
 fm_panel_list(FmPanel *pan)
 {
-	DIR *dp;
-	struct dirent *de;
-
 	fm_panel_clear(pan);
 	fm_panel_add(pan, "..", 1, -1);
-	dp = opendir(pan->dir);
-	if (dp) {
-		while ((de = readdir(dp)) != NULL) {
-			char path[PATH_MAX];
-			Vstat st;
-
-			if (strcmp(de->d_name, ".") == 0 ||
-			    strcmp(de->d_name, "..") == 0)
-				continue;
-			if (!pan->show_hidden && de->d_name[0] == '.')
-				continue;
-			if (snprintf(path, sizeof(path), "%s/%s", pan->dir,
-			    de->d_name) >= (int)sizeof(path))
-				continue;
-			if (g_vfs->stat(path, &st) != 0)
-				continue;
-			fm_panel_add(pan, de->d_name, st.is_dir ? 1 : 0,
-			    (long long)st.size);
-		}
-		closedir(dp);
-	}
+	dir_list(pan->dir, pan->show_hidden, fm_panel_add_cb, pan);
 	if (pan->n > 1)		/* keep ".." pinned at the top */
 		qsort(pan->ent + 1, (size_t)(pan->n - 1), sizeof(*pan->ent),
 		    fm_cmp);

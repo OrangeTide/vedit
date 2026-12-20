@@ -106,11 +106,14 @@ typedef struct fm {
 ```
 
 `FmEntry` carries more than `Fpent` because the panel shows a size and a
-directory marker. Phase 1 gives the panel its own `fm_panel_list` (readdir,
-`g_vfs->stat`, sort) rather than sharing `Filepick`'s loop, to keep the change
-localized and off the open dialog; folding both onto one `dir_list` helper is a
-later cleanup. The comparison is "directories first, then by name", with ".."
-pinned at the top, and a later option for other sort keys (see Open questions).
+directory marker. The directory walk itself (opendir, the hidden-file skip,
+`g_vfs->stat` with a dropped entry on failure) is shared with `Filepick`
+through `dir_list`, a callback enumerator each caller feeds into its own
+record: `Filepick` stores a name with a trailing `/`, the panel stores a bare
+name and a size. The ".." entry and the sort stay with each caller, since the
+browser keeps ".." as a sorted entry while the panel pins it at the top. The
+panel comparison is "directories first, then by name", with ".." pinned at the
+top, and a later option for other sort keys (see Open questions).
 
 ## Integration points
 
