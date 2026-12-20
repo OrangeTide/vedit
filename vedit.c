@@ -83,6 +83,7 @@
 #define fsync(fd)	_commit(fd)
 #define setenv(n, v, o)	_putenv_s(n, v)
 #define realpath(p, r)	_fullpath((r), (p), PATH_MAX)
+#define rmdir(p)	_rmdir(p)	/* <direct.h>; the file manager's tree delete */
 /* rename() on Windows refuses an existing target; the save and swap paths
  * rely on the POSIX replace. */
 static int
@@ -46392,8 +46393,8 @@ fm_render(Editor *e, Screen *d)
 	int r0 = view_row0(e), rows = text_height(e);
 	int c0 = CHROME_LEFT, cols = text_width(e);
 	int body = rows - 2, hintrow = r0 + rows - 1;
-	const char *hint = " F3 view  F4 edit  F5 copy  F7 mkdir  Tab other"
-	    "  Bksp up  . hidden  q quit";
+	const char *hint = " F3 view  F4 edit  F5 copy  F6 move  F7 mkdir"
+	    "  F8 del  Tab other  q quit";
 
 	if (body < 1)
 		body = 1;
@@ -46644,6 +46645,211 @@ fm_mkdir(Editor *e)
 	return REQ_CONTINUE;
 }
 
+/* Count the entries in dir other than "." and "..". */
+static int
+fm_dir_count(const char *dir)
+{
+	DIR *dp = opendir(dir);
+	struct dirent *de;
+	int n = 0;
+
+	if (!dp)
+		return 0;
+	while ((de = readdir(dp)) != NULL) {
+		if (strcmp(de->d_name, ".") != 0 &&
+		    strcmp(de->d_name, "..") != 0)
+			n++;
+	}
+	closedir(dp);
+	return n;
+}
+
+/* Recursively remove path, a file or a whole directory tree, depth first.
+ * Returns 0, or -1 with the status set to the first error. A file goes through
+ * the VFS remove; an emptied directory is removed with rmdir, which the VFS
+ * does not wrap. Depth-bounded, like the copy. */
+static int
+fm_remove_tree(Editor *e, const char *path, int depth)
+{
+	Vstat st;
+	DIR *dp;
+	struct dirent *de;
+
+	if (depth > 64) {
+		set_status(e, "remove too deep at %.80s", path);
+		return -1;
+	}
+	if (g_vfs->stat(path, &st) != 0) {
+		set_status(e, "cannot read %.80s: %s", path, strerror(errno));
+		return -1;
+	}
+	if (!st.is_dir) {
+		if (g_vfs->remove(path) != 0) {
+			set_status(e, "cannot remove %.80s: %s", path,
+			    strerror(errno));
+			return -1;
+		}
+		return 0;
+	}
+	dp = opendir(path);
+	if (!dp) {
+		set_status(e, "cannot read %.80s: %s", path, strerror(errno));
+		return -1;
+	}
+	while ((de = readdir(dp)) != NULL) {
+		char c[PATH_MAX];
+
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		if (snprintf(c, sizeof(c), "%s/%s", path, de->d_name) >=
+		    (int)sizeof(c)) {
+			set_status(e, "path too long");
+			closedir(dp);
+			return -1;
+		}
+		if (fm_remove_tree(e, c, depth + 1) != 0) {
+			closedir(dp);
+			return -1;
+		}
+	}
+	closedir(dp);
+	if (rmdir(path) != 0) {
+		set_status(e, "cannot remove %.80s: %s", path, strerror(errno));
+		return -1;
+	}
+	return 0;
+}
+
+/* F6: move or rename the entry under the cursor. When the two panels show
+ * different directories it moves into the other panel's directory; when they
+ * show the same directory it renames in place, prompting for the new name. A
+ * rename across filesystems falls back to a copy then a remove of the source. */
+static Req
+fm_move(Editor *e)
+{
+	Fm *fm = e->fm;
+	FmPanel *src = &fm->panel[fm->active];
+	FmPanel *dstp = &fm->panel[fm->active ^ 1];
+	FmEntry *en;
+	char spath[PATH_MAX], dpath[PATH_MAX], msg[PATH_MAX + 300];
+	char newname[256] = "";
+	int same;
+
+	if (src->cur < 0 || src->cur >= src->n)
+		return REQ_CONTINUE;
+	en = &src->ent[src->cur];
+	if (strcmp(en->name, "..") == 0) {
+		set_status(e, "cannot move ..");
+		return REQ_CONTINUE;
+	}
+	if (snprintf(spath, sizeof(spath), "%s/%s", src->dir, en->name) >=
+	    (int)sizeof(spath)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	same = strcmp(src->dir, dstp->dir) == 0;
+	if (same) {				/* rename in place */
+		snprintf(newname, sizeof(newname), "%s", en->name);
+		if (!dlg_prompt_line(e, "Rename to: ", newname,
+		    sizeof(newname)))
+			return REQ_CONTINUE;		/* cancelled */
+		if (!newname[0] || strcmp(newname, en->name) == 0)
+			return REQ_CONTINUE;
+		if (strchr(newname, '/')) {
+			set_status(e, "a name may not contain '/'");
+			return REQ_CONTINUE;
+		}
+		if (snprintf(dpath, sizeof(dpath), "%s/%s", src->dir,
+		    newname) >= (int)sizeof(dpath)) {
+			set_status(e, "path too long");
+			return REQ_CONTINUE;
+		}
+	} else {				/* move to the other panel */
+		if (snprintf(dpath, sizeof(dpath), "%s/%s", dstp->dir,
+		    en->name) >= (int)sizeof(dpath)) {
+			set_status(e, "path too long");
+			return REQ_CONTINUE;
+		}
+		snprintf(msg, sizeof(msg), "Move %s to %s?", en->name,
+		    dstp->dir);
+		if (!dlg_confirm_yesno(e, msg))
+			return REQ_CONTINUE;
+	}
+	if (g_vfs->replace(spath, dpath) != 0) {
+		if (errno != EXDEV) {
+			set_status(e, "cannot move %s: %s", en->name,
+			    strerror(errno));
+			return REQ_CONTINUE;
+		}
+		/* a different filesystem: copy across, then drop the source */
+		if (fm_copy_tree(e, spath, dpath, 0) != 0 ||
+		    fm_remove_tree(e, spath, 0) != 0)
+			return REQ_CONTINUE;		/* status already set */
+	}
+	if (same)
+		set_status(e, "renamed to %s", newname);
+	else
+		set_status(e, "moved %s", en->name);
+	fm_panel_list(src);
+	if (!same)
+		fm_panel_list(dstp);
+	if (src->cur >= src->n)
+		src->cur = src->n - 1;
+	if (src->cur < 0)
+		src->cur = 0;
+	return REQ_CONTINUE;
+}
+
+/* F8 or Delete: remove the entry under the cursor, confirmed first, with a
+ * second confirm that names the count before a non-empty directory goes. */
+static Req
+fm_delete(Editor *e)
+{
+	Fm *fm = e->fm;
+	FmPanel *pan = &fm->panel[fm->active];
+	FmEntry *en;
+	char path[PATH_MAX], msg[PATH_MAX + 300];
+	Vstat st;
+
+	if (pan->cur < 0 || pan->cur >= pan->n)
+		return REQ_CONTINUE;
+	en = &pan->ent[pan->cur];
+	if (strcmp(en->name, "..") == 0) {
+		set_status(e, "cannot delete ..");
+		return REQ_CONTINUE;
+	}
+	if (snprintf(path, sizeof(path), "%s/%s", pan->dir, en->name) >=
+	    (int)sizeof(path)) {
+		set_status(e, "path too long");
+		return REQ_CONTINUE;
+	}
+	snprintf(msg, sizeof(msg), "Delete %s?", en->name);
+	if (!dlg_confirm_yesno(e, msg))
+		return REQ_CONTINUE;
+	if (g_vfs->stat(path, &st) == 0 && st.is_dir) {
+		int n = fm_dir_count(path);
+
+		if (n > 0) {
+			snprintf(msg, sizeof(msg),
+			    "%s holds %d item%s. Delete all of it?",
+			    en->name, n, n == 1 ? "" : "s");
+			if (!dlg_confirm_yesno(e, msg))
+				return REQ_CONTINUE;
+		}
+	}
+	if (fm_remove_tree(e, path, 0) == 0)
+		set_status(e, "deleted %s", en->name);
+	fm_panel_list(pan);
+	if (strcmp(fm->panel[0].dir, fm->panel[1].dir) == 0)
+		fm_panel_list(&fm->panel[fm->active ^ 1]);
+	if (pan->cur >= pan->n)
+		pan->cur = pan->n - 1;
+	if (pan->cur < 0)
+		pan->cur = 0;
+	return REQ_CONTINUE;
+}
+
 static Req
 fm_key(Editor *e, const struct tkbd_seq *seq)
 {
@@ -46702,8 +46908,13 @@ fm_key(Editor *e, const struct tkbd_seq *seq)
 		return fm_open_file(e, 0);	/* edit */
 	case TKBD_KEY_F5:
 		return fm_copy(e);
+	case TKBD_KEY_F6:
+		return fm_move(e);
 	case TKBD_KEY_F7:
 		return fm_mkdir(e);
+	case TKBD_KEY_F8:
+	case TKBD_KEY_DEL:
+		return fm_delete(e);
 	case TKBD_KEY_BACKSPACE:
 	case TKBD_KEY_BACKSPACE2: {
 		char up[PATH_MAX];

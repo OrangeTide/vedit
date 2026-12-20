@@ -5858,6 +5858,61 @@ t_fm_copy(Test *t)
 	snprintf(p, sizeof(p), "rm -rf %s", dir);
 	(void)system(p);
 }
+
+/* fm_remove_tree, the engine behind F8: remove a single file, then a whole
+ * directory tree, and check they are gone from disk. */
+static void
+t_fm_delete(Test *t)
+{
+	char dir[] = "/tmp/vedit_fmdelXXXXXX";
+	char p[PATH_MAX];
+	Memio m;
+	struct vedit_io io;
+	struct vedit *v;
+	struct stat sb;
+	FILE *fp;
+
+	TAP_ASSERT(t, mkdtemp(dir) != NULL);
+	snprintf(p, sizeof(p), "%s/lone.txt", dir);
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("x", fp);
+	fclose(fp);
+	snprintf(p, sizeof(p), "%s/tree", dir);
+	TAP_ASSERT(t, mkdir(p, 0700) == 0);
+	snprintf(p, sizeof(p), "%s/tree/a.txt", dir);
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("a", fp);
+	fclose(fp);
+	snprintf(p, sizeof(p), "%s/tree/sub", dir);
+	TAP_ASSERT(t, mkdir(p, 0700) == 0);
+	snprintf(p, sizeof(p), "%s/tree/sub/b.txt", dir);
+	fp = fopen(p, "w");
+	TAP_ASSERT(t, fp != NULL);
+	fputs("b", fp);
+	fclose(fp);
+
+	memio_init(&m, "", 0, 24, 80);
+	memio_bind(&io, &m);
+	v = vedit_new(&io);
+	TAP_ASSERT(t, v != NULL);
+
+	/* remove a single file */
+	snprintf(p, sizeof(p), "%s/lone.txt", dir);
+	TAP_CHECK(t, fm_remove_tree(&v->e, p, 0) == 0);
+	TAP_CHECK(t, stat(p, &sb) != 0);		/* gone */
+
+	/* remove a whole tree */
+	snprintf(p, sizeof(p), "%s/tree", dir);
+	TAP_CHECK(t, fm_remove_tree(&v->e, p, 0) == 0);
+	TAP_CHECK(t, stat(p, &sb) != 0);		/* gone, recursively */
+
+	vedit_free(v);
+	memio_free(&m);
+	snprintf(p, sizeof(p), "rm -rf %s", dir);
+	(void)system(p);
+}
 #endif
 
 const Case tap_cases[] = {
@@ -5871,6 +5926,7 @@ const Case tap_cases[] = {
 	{ "fm_navigate", t_fm_navigate },
 	{ "fm_view_edit", t_fm_view_edit },
 	{ "fm_copy", t_fm_copy },
+	{ "fm_delete", t_fm_delete },
 #endif
 	{ "wrap_shows_tail", t_wrap_shows_tail },
 	{ "nowrap_truncates_tail", t_nowrap_truncates_tail },

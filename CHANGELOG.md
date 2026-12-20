@@ -10,6 +10,16 @@ number, so `vedit --version` on an untagged checkout reads like
 `1.6.1-dev-gfce3eef`. Each tagged release also carries full notes in its
 annotated tag (`git tag -n99 v1.6.0`), which is what the release page shows.
 
+## [1.48.3] - 2026-12-20
+
+### Added
+- File manager: `F6` moves the highlighted entry into the other panel's
+  directory, or renames it in place (prompting for the name) when both panels
+  show the same directory. `F8` (or `Delete`) removes the entry. Both confirm
+  first, and a non-empty directory asks a second time, naming how many items it
+  holds, before it and everything in it goes. A move across filesystems falls
+  back to a copy then a remove; a delete recurses depth-first.
+
 ## [1.48.2] - 2026-12-20
 
 ### Added
